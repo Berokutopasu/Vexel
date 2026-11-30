@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <title>AI Pentest Agent</title>
+  <style>
+    body { font-family: sans-serif; max-width: 720px; margin: 40px auto; }
+    input { width: 68%; padding: 8px; }
+    button { padding: 8px 16px; }
+    pre { background: #111; color: #0f0; padding: 16px; overflow: auto; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <h1>AI Pentest Agent</h1>
+  <input id="target" value="http://127.0.0.1:5000/">
+  <button onclick="scan()">Scansiona</button>
+  <h3>Risultato</h3>
+  <pre id="out">—</pre>
+  <script>
+    async function scan() {
+      const target = document.getElementById('target').value;
+      const out = document.getElementById('out');
+      out.textContent = 'Scansione in corso...';
+      try {
+        const res = await fetch('/scan', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ target })
+        });
+        out.textContent = JSON.stringify(await res.json(), null, 2);
+      } catch (e) {
+        out.textContent = 'Errore: ' + e;
+      }
+    }
+  </script>
+</body>
+</html>
