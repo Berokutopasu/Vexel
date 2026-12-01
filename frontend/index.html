@@ -2,36 +2,78 @@
 <html lang="it">
 <head>
   <meta charset="utf-8">
-  <title>AI Pentest Agent</title>
-  <style>
-    body { font-family: sans-serif; max-width: 720px; margin: 40px auto; }
-    input { width: 68%; padding: 8px; }
-    button { padding: 8px 16px; }
-    pre { background: #111; color: #0f0; padding: 16px; overflow: auto; border-radius: 6px; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vexel</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=11">
+  <link rel="stylesheet" href="/static/style.css?v=11">
 </head>
 <body>
-  <h1>AI Pentest Agent</h1>
-  <input id="target" value="http://127.0.0.1:5000/">
-  <button onclick="scan()">Scansiona</button>
-  <h3>Risultato</h3>
-  <pre id="out">—</pre>
-  <script>
-    async function scan() {
-      const target = document.getElementById('target').value;
-      const out = document.getElementById('out');
-      out.textContent = 'Scansione in corso...';
-      try {
-        const res = await fetch('/scan', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ target })
-        });
-        out.textContent = JSON.stringify(await res.json(), null, 2);
-      } catch (e) {
-        out.textContent = 'Errore: ' + e;
-      }
-    }
-  </script>
+<header>
+  <h1>Vexel</h1><span class="tagline">Break &middot; Verify &middot; Self-Heal</span>
+</header>
+
+<main>
+  <!-- LANDING -->
+  <section id="landing" class="card hero">
+    <div class="brand">
+      <img src="/static/favicon.svg?v=11" class="brand-icon" alt="">
+      <span class="brand-name">Vexel</span>
+    </div>
+    <p class="hero-sub">Penetration testing autonomo con agenti AI, su bersagli autorizzati.</p>
+    <div class="row hero-input">
+      <input id="target" value="http://127.0.0.1:5000/">
+      <button id="btnAnalizza" class="primary" onclick="analizza()">Analizza</button>
+    </div>
+    <div class="workflow">
+      <div class="wf-card"><span class="wf-num">1</span><h4>Scanning</h4>
+        <p>Individua porte, servizi, versioni ed endpoint web esposti dal bersaglio (nmap + enumeration).</p></div>
+      <div class="wf-card"><span class="wf-num">2</span><h4>Reasoning</h4>
+        <p>Sceglie i vettori d'attacco piu' promettenti, scartando i falsi positivi dello scanner.</p></div>
+      <div class="wf-card"><span class="wf-num">3</span><h4>Exploit</h4>
+        <p>Genera il codice, lo esegue in sandbox isolata e un verifier indipendente giudica l'esito.</p></div>
+    </div>
+  </section>
+
+  <!-- FLOW -->
+  <section id="flow" class="card hidden">
+    <div id="targetbar" class="hidden">Target: <span id="targetShow"></span></div>
+    <div id="flowbody">
+      <div id="pipeline">
+        <div class="step" data-step="scan" onclick="vaiA('scan')"><span class="dot"></span> Scanning</div>
+        <div class="step" data-step="reason" onclick="vaiA('reason')"><span class="dot"></span> Reasoning</div>
+        <div class="step" data-step="exploit" onclick="vaiA('exploit')"><span class="dot"></span> Exploit</div>
+      </div>
+      <div id="stage">
+        <div id="riepilogo"></div>
+        <div id="gate" class="gate hidden">
+          <div class="nav">
+            <button class="ghost" onclick="prev()">&#9664;</button>
+            <strong id="contatore"></strong>
+            <button class="ghost" onclick="next()">&#9654;</button>
+          </div>
+          <h3 id="vuln"></h3>
+          <p class="meta" id="motiv"></p>
+          <label class="chk"><input type="checkbox" id="chk"><span>esegui questo attacco</span></label>
+          <textarea id="codice" spellcheck="false"></textarea>
+          <div class="row">
+            <button class="primary" onclick="esegui()">Esegui selezionati</button>
+            <span class="meta" id="selinfo"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- RESULTS -->
+  <section id="risultati" class="card hidden">
+    <h3>Risultati</h3>
+    <div id="lista"></div>
+    <button id="btnRetry" class="warn hidden" onclick="riprova()">Riprova attacchi selezionati</button>
+  </section>
+
+  <div id="resetbar" class="hidden"><button class="ghost" onclick="reset()">&#8634; Ricomincia</button></div>
+</main>
+
+<script src="/static/app.js?v=11"></script>
 </body>
 </html>

@@ -5,3 +5,4 @@ python-dotenv # carica le variabili da .env
 flask #peer una webapp easy
 uvicorn[standard]
 fastapi
+beautifulsoup4

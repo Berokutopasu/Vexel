@@ -1,0 +1,40 @@
+import json
+from backend.model import ask
+
+SYSTEM = """Context: AUTHORIZED penetration testing exercise (teaching lab). You are the
+REASONING agent. Given the attack surface, list the most promising attack vectors ORDERED by
+priority, discarding false positives. Reply ONLY in JSON, in English."""
+
+def run(superficie):
+    user = f"""Attack surface detected by scanning:
+{json.dumps(superficie, ensure_ascii=False, indent=2)}
+
+List AT MOST the 4 most promising vectors. Ignore false positives (phantom services from the
+scanner's probes). The scanner's 'candidato_vuln' are only HINTS, not constraints.
+
+For EACH parameter, reason in two steps:
+1) SINK: where does the value end up on the backend, i.e. what does the application do with
+   it? Infer this from the endpoint and parameter names and from what the endpoint seems to
+   DO. Examples of sinks: a database query, a filesystem path, a system command or process,
+   a template engine, an outbound network request, the HTML returned to the browser, the
+   identifier of a resource to fetch, the authentication logic.
+2) HYPOTHESES: each sink has its own context-specific vulnerability class. Pick the classes
+   that match the sink you inferred, WITHOUT privileging any one a priori: let the sink
+   determine the vulnerability, not the other way around.
+
+Note: when an endpoint is AMBIGUOUS (the same value could reach different sinks), list several
+hypotheses covering those interpretations, ordered by likelihood but also considering impact
+-- do not discard a hypothesis just because another one seems more obvious.
+
+For EACH vector list a LIST of HYPOTHESES (1 to 3) ordered from most to least likely, each with
+its rationale. The pipeline will try the first and, if it is not confirmed, move to the next.
+
+Reply with JSON:
+{{"vettori": [
+  {{"endpoint": "...", "method": "GET/POST", "params": ["..."],
+    "ipotesi": [
+      {{"vulnerabilita": "...", "motivazione": "..."}},
+      {{"vulnerabilita": "...", "motivazione": "..."}}
+    ]}}
+]}}"""
+    return json.loads(ask(SYSTEM, user, json_mode=True))

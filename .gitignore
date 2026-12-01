@@ -2,3 +2,9 @@ venv/
 __pycache__/
 *.pyc
 .env
+# database e file generati dai lab (si rigenerano a runtime)
+*.db
+welcome.txt
+*_secret.txt
+*_flag.txt
+.vscode/

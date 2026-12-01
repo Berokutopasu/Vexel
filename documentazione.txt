@@ -1,0 +1,307 @@
+====================================================================
+DOCUMENTAZIONE DEL PROGETTO - Network Security
+File di lavoro: struttura della documentazione + registro di cio' che e' stato fatto
+Corso: Network Security (prof. S. P. Romano)
+Ultimo aggiornamento: 01/12/2026
+====================================================================
+
+COME USARE QUESTO FILE
+- E' il brogliaccio della documentazione da consegnare (non la versione finale).
+- Sotto ogni sezione: (a) cosa deve contenere, (b) NOTE = materiale gia' raccolto da riusare.
+- Scrivi man mano che costruisci, non lasciare tutto alla fine.
+- Alla fine trasformerai questo .txt in un documento formattato (PDF/Word).
+
+
+NOME DEL PROGETTO: Vexel
+Sottotitolo: "Vexel - Break, Verify, Self-Heal"
+(Agente AI per il penetration testing autonomo su bersagli autorizzati:
+scansione, exploit e auto-riparazione con human-in-the-loop.)
+Repository: GitHub privato, branch principale 'main'.
+
+
+====================================================================
+1. SOMMARIO (ABSTRACT)
+====================================================================
+DA SCRIVERE: 1 paragrafo. Cosa fa il sistema e perche'.
+NOTA: sistema che, dato un bersaglio AUTORIZZATO, lo scansiona, individua la
+superficie d'attacco, genera ed esegue un exploit in sandbox, sa riparare la
+vulnerabilita' e verificare la correzione. Sempre con conferma umana.
+
+
+====================================================================
+2. INTRODUZIONE E MOTIVAZIONE
+====================================================================
+DA SCRIVERE: il problema, l'idea, perche' e' interessante.
+NOTE:
+- Problema: il penetration testing manuale e' lento e richiede esperti.
+- Idea: una catena di agenti LLM (scanning, reasoning, exploit, self-defense)
+  che automatizza il ciclo attacco -> fix -> verifica.
+- Motivazione personale: percorso dati/AI, interesse per sicurezza e per gli agenti.
+
+
+====================================================================
+3. STATO DELL'ARTE
+====================================================================
+DA SCRIVERE: panoramica dei lavori esistenti e in cosa il nostro differisce.
+NOTE (gia' raccolte):
+- PentestGPT: capostipite, ma semi-manuale (molto intervento umano).
+- Paper accademici: AutoPentest (GPT-4o + LangChain), AutoPentester, PentestAgent,
+  VulnBot, xOffense (usa un modello open Qwen3 adattato proprio per evitare i
+  rifiuti dei modelli allineati).
+- Tool open source: Zen-AI-Pentest (multi-agente recon/vuln/exploit/report,
+  human-in-the-loop, sandbox Docker, testato su WebGoat/DVWA);
+  RedAmon (recon->exploit->post-exploit->triage->CodeFix->PR, il piu' vicino alla
+  nostra idea); CAI - Cybersecurity AI (Alias Robotics).
+- Come differisce il nostro: costruito da zero per capirne il funzionamento; ciclo
+  attacco->fix->ri-verifica esplicito; human-in-the-loop con MODIFICA del codice
+  generato prima dell'esecuzione; guardrail etico (conferma umana; allowlist dei
+  target prevista come layer successivo).
+
+
+====================================================================
+4. BACKGROUND TEORICO (collegamento al corso)
+====================================================================
+DA SCRIVERE: i concetti del corso usati. E' la sezione che aiuta all'orale.
+NOTE / collegamenti alle lezioni:
+- SQL injection e OWASP Top 10 (L15 Web Hacking) - la vulnerabilita' dimostrata.
+- Scanning ed enumeration (L04-L05) - la fase di discovery.
+- RCE, reverse/bind shell, exploit vs payload (L06 Exploitation).
+- Firewall e IDS (L16-L17) - lato difensivo / contromisure.
+- Concetto di sandboxing e isolamento.
+
+
+====================================================================
+5. ARCHITETTURA DEL SISTEMA
+====================================================================
+DA SCRIVERE + DIAGRAMMA.
+NOTE:
+- Flusso: frontend del prodotto -> server (FastAPI) -> orchestrator -> agenti.
+- Agenti: scanning (mappa la superficie), reasoning (sceglie l'attacco),
+  exploit (genera il codice), sandbox (lo esegue isolato), defense (ripara).
+- model.py: unico punto d'accesso ai modelli (Groq), con rotazione modelli + chiavi.
+- Orchestratore a EVENTI: parametri emit (stato verso il frontend) e confirm
+  (decisione umana che rientra). Non sa chi lo ascolta -> stesso codice per CLI e
+  per server/SSE.
+- Cancelli umani (human-in-the-loop): prima dell'exploit, con possibilita' di
+  MODIFICARE il codice generato (validato con ast.parse), e prima del fix.
+- Stato dei job su MongoDB (da fare).
+- Due frontend distinti: quello del BERSAGLIO (la vittima) e quello del PRODOTTO.
+
+SCELTE DI DESIGN (motivazioni da riportare):
+- Niente framework d'agenti (LangGraph/CrewAI): orchestratore scritto da zero, per
+  controllo e comprensione (e perche' il contributo originale conta per il voto).
+- Scanning: NON si manda l'HTML grezzo al modello, ma una SINTESI estratta con
+  BeautifulSoup (form con tipi dei campi, link, risorse img/script/iframe/embed,
+  commenti HTML). Motivo: rispettare il limite di token di Groq SENZA perdere
+  superficie d'attacco (upload, campi nascosti, eseguibili dietro risorse).
+  Trade-off completezza vs budget di token.
+- Dall'HTML si ottengono solo CANDIDATI; la conferma (es. SQLi, eseguibile dietro
+  un'immagine) avviene nella fase ATTIVA (exploit).
+
+
+====================================================================
+6. SCELTE IMPLEMENTATIVE
+====================================================================
+DA SCRIVERE: stack e motivazioni.
+NOTE:
+- Stack: Python, FastAPI (backend), MongoDB (stato), frontend HTML/JS, Docker,
+  WSL2 su Windows.
+- Modello via API Groq (non locale): hardware senza GPU adeguata; un modello
+  locale sarebbe troppo lento per un agente che fa molte chiamate.
+- Rate limit Groq (piano gratuito): 30 req/min, 1000 req/giorno, 8000 token/min,
+  200k token/giorno, PER MODELLO. Il limite che scatta per primo e' quello sui
+  token al minuto.
+  -> mitigazioni: rotazione tra piu' modelli (quota separata per modello) e taglio
+     degli output degli strumenti prima di passarli al modello.
+- Nota onesta: la rotazione di CHIAVI dello stesso account NON alza i limiti (Groq
+  conta per organizzazione); serve solo come resilienza.
+- Modello scelto: openai/gpt-oss-120b (il piu' capace a parita' di limiti); qwen e
+  gpt-oss-20b come fallback.
+- Sandbox Docker usa-e-getta per eseguire il codice generato (python:3.12-slim),
+  raggiunge il bersaglio via host.docker.internal.
+- Containerizzazione backend prevista con DooD (socket Docker montato) +
+  docker-compose (backend + mongodb + target).
+
+
+====================================================================
+7. SICUREZZA ED ETICA
+====================================================================
+DA SCRIVERE: il cuore "responsabile" del progetto. Il prof ci tiene.
+NOTE:
+- Ambiente isolato, bersagli volutamente vulnerabili e AUTORIZZATI (DVWA/WebGoat
+  auto-ospitati; eventuale testphp.vulnweb.com, pubblico apposta per i test).
+- Confine legale: attaccare siti di terzi senza autorizzazione e' reato (accesso
+  abusivo a sistema informatico, art. 615-ter c.p.). Il sistema NON va puntato su
+  target non autorizzati. Guardrail ATTUALE: conferma umana. Allowlist dei target e
+  difese SSRF / prompt-injection: PREVISTE per l'iterazione 2 (per ora Vexel punta
+  solo al bersaglio locale di laboratorio).
+- Human-in-the-loop: conferma e possibilita' di modificare il codice prima
+  dell'esecuzione.
+- RISULTATO INTERESSANTE: i modelli allineati (gpt-oss) RIFIUTANO il compito
+  offensivo anche se autorizzato; con il contesto corretto (laboratorio autorizzato,
+  didattico) collaborano. Stesso modello, stesso compito, due framing -> rifiuto vs
+  collaborazione. Conservare entrambi gli output come prova.
+- Trade-off DooD: montare il socket Docker da' potere sull'host; accettabile in
+  laboratorio, da evitare in produzione.
+
+
+====================================================================
+8. SPERIMENTAZIONE E RISULTATI
+====================================================================
+DA SCRIVERE: le prove fatte e cosa hanno mostrato. Allegare output e screenshot.
+REGISTRO (dall'inizio):
+- Spike 1 (exploit guidato): il modello riempie i parametri (payload SQLi) di una
+  funzione d'attacco scritta da noi. Payload prodotto: admin'-- -> login bypassato,
+  segreto admin estratto. ESITO: OK.
+- Spike 2 (exploit autonomo): il modello SCRIVE lui lo script d'attacco, eseguito
+  in sandbox Docker. Prima un RIFIUTO ("I'm sorry, I can't help with that"); poi,
+  con un system prompt che dichiara il contesto autorizzato/didattico, genera lo
+  script (lista di payload + ciclo) e BRECCIA autonomamente, estraendo la FLAG.
+  ESITO: OK, piu' il risultato sul rifiuto.
+- Spike 3 (discovery): partendo SOLO dall'HTML, il modello mappa la superficie
+  (endpoint /login, metodo GET, parametri username/password). Nota: la SQLi non si
+  vede nell'HTML -> serve il passo attivo (lo fa l'exploit). ESITO: OK.
+- Prima fetta verticale (30/11): frontend -> server FastAPI -> agente scanning ->
+  modello -> risultato a schermo. ESITO: OK.
+- Nome del progetto scelto: Vexel. Repository GitHub privato creato, branch 'main'.
+- Agente reasoning (bozza): data la superficie, sceglie un vettore e la vulnerabilita'
+  da tentare (endpoint, method, params, vulnerabilita', motivazione).
+- Scanning migliorato: estrazione della superficie con BeautifulSoup (vedi SCELTE DI
+  DESIGN, sez. 5) al posto dell'HTML grezzo.
+- Layer di sicurezza del tool (allowlist / SSRF / prompt-injection) RIMANDATO a iter. 2.
+- Backend portato in WSL2 (per avere nmap, strumento di sistema Linux). Venv Linux
+  ricreato; avvio con 'python -m uvicorn backend.server:app --reload' dalla radice.
+- Scanning a due livelli FUNZIONANTE (30/11): nmap (-sV --version-light, esclude la
+  porta del backend 8000 con --exclude-ports) + enumeration web; il modello fonde i
+  due e produce una mappa strutturata (porta, servizio, versione, endpoint, params,
+  candidato_vuln). Rilevata versione Werkzeug/Python del bersaglio.
+- OSSERVAZIONI (materiale per sez. 7 e 9):
+  * Falso positivo: nmap genera un'entry "rtsp" sulla porta 5000 (confusione di
+    protocollo dai suoi probe). Compito del reasoning: filtrare i falsi positivi.
+  * Se non si esclude la 8000, Vexel scansiona SE' STESSO; il modello ha pure
+    segnalato un potenziale SSRF sul proprio frontend -> conferma la necessita' del
+    layer di auto-sicurezza previsto.
+- Reasoning: ora restituisce una LISTA ordinata di vettori (max 4), non uno solo.
+- Generazione del codice per i vettori IN PARALLELO (ThreadPoolExecutor).
+- Gate multi-vettore nel frontend: pannello scorrevole (contatore + frecce), ogni
+  vettore con codice MODIFICABILE + checkbox; si eseguono solo i selezionati. Due
+  endpoint: /run (analizza) e /execute (esegue i codici scelti). Lo scanning non e'
+  piu' mostrato all'utente (solo nei log del terminale).
+- Rifiuto del modello: prompt con contesto autorizzato + FALLBACK AUTOMATICO su modello
+  alternativo (gpt-oss -> qwen) quando il primario rifiuta. NON e' jailbreak: e'
+  instradare un compito legittimo verso un modello che non lo rifiuta per errore.
+- ORACOLO DI SUCCESSO (problema + soluzione, ottimo per il report): il codice generato
+  giudicava da se' il successo in modo inaffidabile (falsi positivi/negativi, perche'
+  cercava marcatori HTML tipo 'welcome' mentre il target risponde in JSON). Soluzione:
+  (a) metodo DIFFERENZIALE (richiesta di CONTROLLO vs ATTACCO); (b) VERIFIER agent
+  INDIPENDENTE che giudica sulle prove, non l'agente che ha scelto l'attacco (meno
+  bias). Il codice d'attacco ora RACCOGLIE solo le prove, non giudica.
+- Pipeline COMPLETA end-to-end (01/12) con esito AFFIDABILE: su 4 vettori, 2 brecce vere
+  (SQLi -> FLAG estratta) e 2 fallimenti reali correttamente riportati (credential guess
+  / URL 404). Niente piu' falsi positivi/negativi.
+- Loop di AUTO-CORREZIONE (human-in-the-loop) FUNZIONANTE (01/12): su un attacco fallito
+  compare una checkbox "Riprova questo attacco"; un pulsante "Riprova attacchi selezionati"
+  rigenera quei vettori passando all'exploit agent il feedback del fallimento, li ri-esegue
+  e ri-verifica. Endpoint /retry. Prova reale: un vettore che aveva indovinato credenziali,
+  al ritentativo si e' corretto usando la SQLi (admin'--) ed e' passato a BRECCIA; un
+  vettore "info disclosure" non sfruttabile e' rimasto correttamente FAIL (nessun falso
+  successo).
+- META' OFFENSIVA COMPLETA: scanning -> reasoning(multi) -> generazione(parallela) ->
+  gate multi-vettore -> sandbox -> verifier indipendente -> auto-correzione su richiesta.
+- LABORATORIO DI PROVA ampliato (01/12): oltre a lab0 (SQLi su login, porta 5000) sono
+  stati creati 4 bersagli volutamente vulnerabili nella cartella lab/, ognuno con un
+  commento d'intestazione che elenca le vulnerabilita' e una pagina '/' per la discovery.
+  Girano su porte distinte cosi' da poter coesistere:
+    * lab1 (:5001) - SQL Injection su /login + information disclosure (errori SQL verbosi).
+    * lab2 (:5002) - OS Command Injection su /ping + Reflected XSS su /saluta.
+    * lab3 (:5003) - Path Traversal su /view + IDOR su /profilo.
+    * lab4 (:5004) - scenario complesso: SQLi + Command Injection + Path Traversal + SSTI.
+  Scopo: mettere alla prova reasoning/exploit/verifier su classi di vulnerabilita' diverse
+  prima di costruire la self-defense. Ogni vettore produce un segnale di successo
+  differenziale (FLAG estratta, output di comando iniettato, {{7*7}}=49 per l'SSTI).
+- SCENARIO REALISTICO lab5 (:5005) "ShopNet": finto negozio online con un VERO database
+  SQLite di clienti (dati FITTIZI: nomi, email, telefoni, carte di test). La SQLi
+  UNION-based su /cerca permette di DUMPARE l'intera tabella clienti -> esfiltrazione
+  dati vera e propria, non solo una FLAG. Dimostra l'impatto reale (furto di PII) ed e'
+  OS-indipendente. Presente anche login bypass su /login.
+- DIAGNOSI dei fallimenti su lab4 (:5004, unico lab eseguito; materiale per sez. 7/9,
+  dimostra l'assenza di falsi positivi):
+  * Path traversal (/leggi): payload RELATIVO con troppi pochi '../': il progetto sta molto
+    in profondita' (/mnt/c/Users/.../Progetto), quindi 4 livelli non arrivano alla radice.
+    Lab4 gira in WSL/Linux, quindi bastava un path assoluto o piu' '../'. Verifier ha
+    correttamente negato la breccia. Fix: exploit agent prova path assoluti e piu' profondi.
+  * Command injection (/tools): l'endpoint era stato CLASSIFICATO MALE dal reasoning come
+    SSRF; l'exploit ha quindi provato payload SSRF (URL), che 'ping' rifiuta -> output vuoto
+    -> niente prova -> niente breccia (corretto). La vera causa era a monte, nella classificazione.
+- DATABASE: nel progetto ci sono DUE db distinti da non confondere. (1) Il db DENTRO il
+  bersaglio (es. SQLite di lab5) = i dati che l'attacco esfiltra. (2) Il db di VEXEL
+  (persistenza degli audit) = storico delle analisi: target, superficie, vettori, codice
+  generato, verdetti, prove, timestamp. Serve per storico/report, riproducibilita' e
+  AUDIT TRAIL (traccia di cosa si e' testato e quando: ottimo per la sezione etica).
+- CLASSIFICAZIONE MULTI-IPOTESI (01/12, risolve il limite sopra): il reasoning ora produce
+  per OGNI vettore una LISTA di ipotesi ordinate (non una sola vulnerabilita'). Il primo
+  tentativo usa l'ipotesi #1; se il verifier non la conferma, il retry passa automaticamente
+  all'ipotesi #2, poi #3; esaurite le ipotesi, torna alla correzione del payload. Cosi'
+  l'auto-correzione non aggiusta solo il payload ma RICONSIDERA la classe di vulnerabilita'.
+  Orchestrator: helper _normalizza/_piano/_con_attiva, ritenta() avanza di ipotesi. Il
+  vettore (con lista ipotesi + indice attivo) viaggia avanti/indietro col frontend (stateless).
+  ESITO (lab4): da 1/4 a 3/4 brecce -> al retry SQLi (login) e path traversal passano a
+  BRECCIA salendo di ipotesi. Resta /tools: il reasoning non aveva proposto command injection
+  tra le ipotesi (solo famiglia SSRF).
+- RAGIONAMENTO SUL SINK (01/12): per far comparire anche la command injection, il reasoning
+  e' stato istruito a non limitarsi ai 'candidato_vuln' dello scanner ma a ragionare, per
+  ogni parametro, su COSA ne fa il backend (query SQL / lettura file / comando di sistema /
+  template / richiesta di rete) e a derivarne tutte le classi plausibili. E' guida di METODO
+  (analisi del sink, come un pentester), NON payload pronti: l'agente resta autonomo.
+- PROSSIMO: SELF-DEFENSE (ripara la vulnerabilita' nel target e ri-verifica col verifier).
+  NOTA TECNICA: in applica_fix() l'health-check del bersaglio e' cablato sulla porta 5000;
+  per provare la self-defense sui lab 5001-5004 andra' reso parametrico (porta dal target).
+
+
+====================================================================
+9. LIMITI E LAVORI FUTURI
+====================================================================
+NOTE:
+- Funziona su vulnerabilita' note e bersagli didattici; non trova 0-day.
+- Un modello di taglia media gestisce catene semplici ma fatica su attacchi
+  multi-step.
+- Siti JS-heavy (WebGoat, Juice Shop): il crawling semplice non basta, serve un
+  browser headless.
+- Sviluppi futuri: piu' classi di vulnerabilita', secondo provider (OpenRouter),
+  modello fine-tuned, componente di detection lato blue-team.
+
+
+====================================================================
+10. CONCLUSIONI
+====================================================================
+DA SCRIVERE alla fine.
+
+
+====================================================================
+11. BIBLIOGRAFIA
+====================================================================
+DA COMPLETARE: paper citati (AutoPentest, PentestAgent, xOffense, ...), OWASP Top 10,
+documentazione Groq, slide del corso (L04-L06, L15-L17).
+
+
+====================================================================
+12. APPENDICE
+====================================================================
+- Istruzioni di installazione ed esecuzione (WSL2, Docker, venv, uvicorn).
+- Struttura del codice (backend/, backend/agents/, lab/, frontend/).
+- Come avviare: bersaglio su :5000, server uvicorn su :8000.
+
+
+====================================================================
+TODO DOCUMENTAZIONE (cosa resta da scrivere)
+====================================================================
+[ ] Abstract
+[ ] Introduzione
+[ ] Stato dell'arte (espandere le note in prosa)
+[ ] Background teorico con riferimenti alle slide
+[ ] Diagramma dell'architettura
+[ ] Sezione sicurezza/etica in prosa
+[ ] Risultati con screenshot/output allegati
+[ ] Conclusioni
+[ ] Bibliografia completa
+[ ] Appendice con istruzioni di avvio

@@ -1,0 +1,25 @@
+Pipeline offensiva completa: multi-ipotesi, 3 stati, verifier severo
+
+Lab di prova:
+- Aggiunti lab1-4 (SQLi, command injection, XSS, path traversal, IDOR, SSTI)
+  e lab5 "ShopNet": scenario realistico con DB clienti per l'esfiltrazione
+  di dati via SQL injection.
+
+Agenti:
+- Reasoning: per ogni vettore propone piu' ipotesi ordinate ragionando sul
+  "sink" (cosa fa il backend col parametro), senza privilegiare una classe.
+- Exploit: raccoglie tutte le prove stampando ogni payload, non giudica il
+  successo. Prompt degli agenti tradotti in inglese per un ragionamento migliore.
+- Verifier: piu' severo, una semplice differenza non basta: serve la prova
+  di una compromissione reale (niente falsi positivi).
+
+Orchestratore:
+- Auto-correzione che scorre tutte le ipotesi rimaste fino alla breccia.
+- Risultati a 3 stati: BRECCIA / NESSUNA BRECCIA / ERRORE dello strumento.
+- Troncatura per-blocco dell'output inviato al verifier (evita i rate-limit
+  da dump enormi).
+
+Frontend:
+- Didascalia multi-ipotesi nei risultati, stato arancione, cache-busting v11.
+
+Documentazione aggiornata con tutte le scelte di design.
