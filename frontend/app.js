@@ -45,12 +45,15 @@ async function analizza(){
   const tgt=$('target').value;
   $('targetShow').textContent=tgt;
   $('landing').classList.add('hidden');
+  $('lezioni').classList.add('hidden');
   $('esercizi').classList.add('hidden');
-  $('flow').classList.add('hidden');
   $('risultati').classList.add('hidden');
   $('resetbar').classList.remove('hidden');
-  $('lezioni').classList.remove('hidden');
-  $('listaLezioni').innerHTML='<p class="meta">Scansione iniziale: cerco le lezioni disponibili sul bersaglio...</p>';
+  // durante la ricognizione mostro la pipeline con un messaggio, NON il picker
+  $('flow').classList.remove('hidden');
+  $('gate').classList.add('hidden'); $('targetbar').classList.add('hidden');
+  setStep('scan');
+  $('riepilogo').innerHTML='<p class="meta">Ricognizione iniziale del bersaglio...</p>';
 
   let d;
   try{
@@ -60,13 +63,13 @@ async function analizza(){
   }catch(e){ d={}; }
 
   if(d && d.errore){
-    $('listaLezioni').innerHTML='<p class="meta">Errore: '+esc(d.errore)+'</p>'; b.disabled=false; return;
+    $('riepilogo').innerHTML='<p class="meta">Errore: '+esc(d.errore)+'</p>'; b.disabled=false; return;
   }
   if(d && Array.isArray(d.lezioni) && d.lezioni.length){
-    mostraLezioni(d.lezioni); b.disabled=false; return;   // c'e' un menu di lezioni -> picker
+    $('flow').classList.add('hidden');
+    mostraLezioni(d.lezioni); b.disabled=false; return;   // solo se ci sono lezioni -> picker
   }
-  // nessun menu (lab o target semplice): flusso diretto, come prima
-  $('lezioni').classList.add('hidden');
+  // nessuna lezione (lab o target semplice): flusso diretto, picker mai mostrato
   await avviaRun({target:tgt});
   b.disabled=false;
 }

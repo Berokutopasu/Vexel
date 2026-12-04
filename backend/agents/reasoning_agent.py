@@ -24,7 +24,9 @@ For EACH parameter, reason in two steps:
    identifier of a resource to fetch, the authentication logic.
 2) HYPOTHESES: each sink has its own context-specific vulnerability class. Pick the classes
    that match the sink you inferred, WITHOUT privileging any one a priori: let the sink
-   determine the vulnerability, not the other way around.
+   determine the vulnerability, not the other way around. For an endpoint that
+   authenticates with credentials, when the inputs plausibly reach a database query, consider SQL
+   injection (authentication bypass) among the hypotheses, alongside credential-guessing/brute-force (let the sink decide the order).
 
 Note: when an endpoint is AMBIGUOUS (the same value could reach different sinks), list several
 hypotheses covering those interpretations, ordered by likelihood but also considering impact
