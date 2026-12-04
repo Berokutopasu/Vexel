@@ -1,5 +1,6 @@
 let attacchi=[], idx=0, eseguiti=[];
 let fasi={}, navigabile=false;
+let esercizi=[], lezScelta='';
 const $=id=>document.getElementById(id);
 const esc=s=>(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -26,7 +27,9 @@ function showPhase(name){
 function vaiA(name){ if(navigabile) showPhase(name); }
 
 function reset(){
-  navigabile=false; attacchi=[]; eseguiti=[]; fasi={}; idx=0;
+  navigabile=false; attacchi=[]; eseguiti=[]; fasi={}; idx=0; esercizi=[]; lezScelta='';
+  $('lezioni').classList.add('hidden');
+  $('esercizi').classList.add('hidden');
   $('flow').classList.add('hidden');
   $('risultati').classList.add('hidden');
   $('resetbar').classList.add('hidden');
@@ -36,33 +39,152 @@ function reset(){
   window.scrollTo(0,0);
 }
 
+/* ---- FASE 1: scoperta lezioni (solo target multi-lezione come WebGoat) ---- */
 async function analizza(){
   const b=$('btnAnalizza'); b.disabled=true; navigabile=false;
-  $('targetShow').textContent=$('target').value;
+  const tgt=$('target').value;
+  $('targetShow').textContent=tgt;
   $('landing').classList.add('hidden');
+  $('esercizi').classList.add('hidden');
+  $('flow').classList.add('hidden');
+  $('risultati').classList.add('hidden');
+  $('resetbar').classList.remove('hidden');
+  $('lezioni').classList.remove('hidden');
+  $('listaLezioni').innerHTML='<p class="meta">Scansione iniziale: cerco le lezioni disponibili sul bersaglio...</p>';
+
+  let d;
+  try{
+    const r=await fetch('/lessons',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({target:tgt})});
+    d=await r.json();
+  }catch(e){ d={}; }
+
+  if(d && d.errore){
+    $('listaLezioni').innerHTML='<p class="meta">Errore: '+esc(d.errore)+'</p>'; b.disabled=false; return;
+  }
+  if(d && Array.isArray(d.lezioni) && d.lezioni.length){
+    mostraLezioni(d.lezioni); b.disabled=false; return;   // c'e' un menu di lezioni -> picker
+  }
+  // nessun menu (lab o target semplice): flusso diretto, come prima
+  $('lezioni').classList.add('hidden');
+  await avviaRun({target:tgt});
+  b.disabled=false;
+}
+
+function mostraLezioni(lezioni){
+  window._lezioni=lezioni;
+  $('flow').classList.add('hidden'); $('esercizi').classList.add('hidden');
+  $('lezioni').classList.remove('hidden');
+  const items=lezioni.map((l,i)=>{
+    const nome=l.replace('.lesson','');
+    return `<button class="ghost lezbtn" data-nome="${esc(nome.toLowerCase())}" onclick="scegliLezione(${i})">${esc(nome)}</button>`;
+  }).join('');
+  $('listaLezioni').innerHTML =
+    `<p class="meta">Vexel ha individuato <strong>${lezioni.length}</strong> lezioni. `
+    + `Filtra e scegli su quale concentrare l'analisi (come lo scope di un pentest reale).</p>`
+    + `<input class="lezsearch" id="lezSearch" placeholder="Filtra le lezioni..." oninput="filtraLezioni()" autocomplete="off">`
+    + `<div class="lezgrid" id="lezGrid">${items}</div>`;
+}
+
+function filtraLezioni(){
+  const q=($('lezSearch').value||'').toLowerCase().trim();
+  document.querySelectorAll('#lezGrid .lezbtn').forEach(b=>{
+    b.style.display = b.dataset.nome.includes(q) ? '' : 'none';
+  });
+}
+
+/* ---- FASE 2: scansione mirata + stima di risolvibilita' ---- */
+async function scegliLezione(i){
+  const lez=window._lezioni[i];
+  lezScelta=lez;
+  $('lezioni').classList.add('hidden');
+  $('esercizi').classList.remove('hidden');
+  $('lezScelta').textContent=lez.replace('.lesson','');
+  $('listaEsercizi').innerHTML='<p class="meta">Scansione mirata della lezione e stima di risolvibilita\'...</p>';
+  let d;
+  try{
+    const r=await fetch('/assess',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({target:$('target').value, lezione:lez})});
+    d=await r.json();
+  }catch(e){ $('listaEsercizi').innerHTML='<p class="meta">Errore: '+esc(''+e)+'</p>'; return; }
+  if(d.errore){ $('listaEsercizi').innerHTML='<p class="meta">Errore: '+esc(d.errore)+'</p>'; return; }
+  mostraEsercizi(d.esercizi||[]);
+}
+
+const MAX_SEL=4;   // come il reasoning: al massimo 4 vettori per run
+
+function mostraEsercizi(lista){
+  esercizi=lista;
+  const band={Alta:'ok', Media:'warn', Bassa:'fail'};
+  if(!lista.length){
+    $('listaEsercizi').innerHTML='<p class="meta">Nessun esercizio attaccabile trovato in questa lezione.</p>'
+      +'<button class="ghost" onclick="tornaLezioni()">&#9664; altre lezioni</button>';
+    return;
+  }
+  // preseleziona le "Alta" fino a MAX_SEL
+  let pre=0;
+  const rows=lista.map((e,i)=>{
+    const cls=band[e.risolvibilita]||'warn';
+    const def=(e.risolvibilita==='Alta' && pre<MAX_SEL); if(def) pre++;
+    return `<div class="summary-item eserc">`
+      +`<label class="eserc-sel"><input type="checkbox" class="esc-chk" data-i="${i}" ${def?'checked':''} onchange="aggiornaSel(this)"> `
+      +`<span class="badge ${cls}">${esc(e.risolvibilita||'?')}</span> `
+      +`<span class="tag">${esc(e.endpoint||'')}</span> <strong>${esc(e.classe||'')}</strong></label>`
+      +`<div class="meta">${esc(e.motivo||'')}</div>`
+      +`</div>`;
+  }).join('');
+  $('listaEsercizi').innerHTML =
+    `<p class="meta">Stima della capacita' di Vexel di brecciare ciascun esercizio `
+    + `(Alta/Media/Bassa, solo indicativa). Seleziona fino a <strong>${MAX_SEL}</strong> esercizi `
+    + `(le "Alta" sono gia' preselezionate).</p>`
+    + rows
+    + `<div class="row" style="margin-top:.6rem">`
+    +   `<button class="primary" onclick="attaccaSelezionati()">Attacca selezionati (<span id="selN">0</span>)</button>`
+    +   `<button class="ghost" onclick="tornaLezioni()">&#9664; altre lezioni</button>`
+    + `</div>`;
+  aggiornaSel();
+}
+
+function aggiornaSel(cb){
+  const chks=[...document.querySelectorAll('#listaEsercizi .esc-chk')];
+  let n=chks.filter(c=>c.checked).length;
+  if(n>MAX_SEL && cb){ cb.checked=false; n--; alert('Puoi selezionare al massimo '+MAX_SEL+' esercizi per run.'); }
+  const selN=$('selN'); if(selN) selN.textContent=n;
+}
+
+function tornaLezioni(){ $('esercizi').classList.add('hidden'); $('lezioni').classList.remove('hidden'); }
+
+function attaccaSelezionati(){
+  const scelti=[...document.querySelectorAll('#listaEsercizi .esc-chk')].filter(c=>c.checked);
+  if(!scelti.length){ alert('Seleziona almeno un esercizio.'); return; }
+  const endpoints=scelti.slice(0,MAX_SEL).map(c=>esercizi[+c.dataset.i].endpoint);
+  $('esercizi').classList.add('hidden');
+  avviaRun({target:$('target').value, lezione:lezScelta, endpoints});
+}
+
+/* ---- FASE 3: pipeline exploit (slideshow esistente) ---- */
+async function avviaRun(payload){
+  navigabile=false;
   $('flow').classList.remove('hidden');
   $('risultati').classList.add('hidden');
-  $('resetbar').classList.add('hidden');
   $('gate').classList.add('hidden');
   $('targetbar').classList.add('hidden');
   setStep('scan');
-  $('riepilogo').innerHTML='<p class="meta">Scanning in corso (nmap + enumeration web)...</p>';
+  $('riepilogo').innerHTML='<p class="meta">Scanning in corso (nmap + enumeration + browser headless)...</p>';
 
   let d;
   try{
     const r=await fetch('/run',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({target:$('target').value})});
+      body:JSON.stringify(payload)});
     d=await r.json();
-  }catch(e){ $('riepilogo').innerHTML='<p class="meta">Errore: '+esc(''+e)+'</p>';
-    b.disabled=false; $('resetbar').classList.remove('hidden'); return; }
-  if(d.errore){ $('riepilogo').innerHTML='<p class="meta">Errore: '+esc(d.errore)+'</p>';
-    b.disabled=false; $('resetbar').classList.remove('hidden'); return; }
+  }catch(e){ $('riepilogo').innerHTML='<p class="meta">Errore: '+esc(''+e)+'</p>'; return; }
+  if(d.errore){ $('riepilogo').innerHTML='<p class="meta">Errore: '+esc(d.errore)+'</p>'; return; }
 
   const surf=(d.superficie&&d.superficie.attack_surface)||[];
   fasi.scan='<h3>Fase 1 &middot; Scanning</h3>'
     +`<p class="meta">Vexel individua cosa e' esposto dal bersaglio: con <strong>nmap</strong> rileva porte aperte, `
-    +`servizi e versioni; con l'<strong>enumerazione web</strong> mappa form, parametri ed endpoint. `
-    +`Sono i possibili punti d'ingresso da cui partira' l'analisi. Rilevati ${surf.length} elementi.</p>`
+    +`servizi e versioni; con l'<strong>enumerazione</strong> statica e a <strong>browser headless</strong> mappa form, `
+    +`parametri ed endpoint (anche quelli costruiti via JavaScript). Rilevati ${surf.length} elementi.</p>`
     +surf.map(s=>`<div class="summary-item">`
         +`<span class="tag">${esc(s.endpoint||s.servizio||'?')}</span>`
         +`${esc(s.servizio||'')}${s.versione?(' &middot; '+esc(s.versione)):''}`
@@ -85,8 +207,7 @@ async function analizza(){
   if(!attacchi.length){ $('riepilogo').innerHTML='<p class="meta">Nessun vettore sfruttabile.</p>'; }
   else { idx=0; render(); }
 
-  navigabile=true; b.disabled=false;
-  $('resetbar').classList.remove('hidden');
+  navigabile=true;
 }
 
 function salvaCorrente(){ if(!attacchi.length)return;
@@ -104,8 +225,8 @@ function renderRisultati(){
   const lista=$('lista'); lista.innerHTML='';
   eseguiti.forEach((e,i)=>{
     const stato = e.stato || (e.ok?'breccia':'nessuna');   // compat con risultati vecchi
-    const cls = stato==='breccia'?'ok':(stato==='errore'?'fail':'warn');
-    const label = stato==='breccia'?'BRECCIA':(stato==='errore'?'ERRORE':'NESSUNA BRECCIA');
+    const cls = stato==='breccia'?'ok':(stato==='potenziale'?'info':(stato==='errore'?'fail':'warn'));
+    const label = stato==='breccia'?'BRECCIA':(stato==='potenziale'?'POTENZIALE':(stato==='errore'?'ERRORE':'NESSUNA BRECCIA'));
     const div=document.createElement('div');
     div.className='res '+cls;
     let h=`<div class="res-head"><span class="badge ${cls}">${label}</span>`

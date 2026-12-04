@@ -12,6 +12,10 @@ def run(superficie):
 List AT MOST the 4 most promising vectors. Ignore false positives (phantom services from the
 scanner's probes). The scanner's 'candidato_vuln' are only HINTS, not constraints.
 
+Only consider a vector that is a CONCRETE endpoint WITH at least one parameter to manipulate.
+Do NOT propose RCE or CVE-based exploits inferred only from a server version banner (for example
+a generic RCE on '/'): without a parameterized endpoint there is nothing to attack.
+
 For EACH parameter, reason in two steps:
 1) SINK: where does the value end up on the backend, i.e. what does the application do with
    it? Infer this from the endpoint and parameter names and from what the endpoint seems to

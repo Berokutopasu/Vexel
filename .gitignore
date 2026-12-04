@@ -8,3 +8,10 @@ welcome.txt
 *_secret.txt
 *_flag.txt
 .vscode/
+# output e dump di lavoro (non vanno in repo)
+risultati.txt
+vexel.log
+surface_webgoat.json
+lessons.json
+assess.json
+vexel.log*

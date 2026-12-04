@@ -6,3 +6,5 @@ flask #peer una webapp easy
 uvicorn[standard]
 fastapi
 beautifulsoup4
+playwright
+chromium

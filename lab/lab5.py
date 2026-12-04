@@ -1,97 +1,109 @@
-# ============================================================
-# LAB 5 - Scenario realistico: finto negozio online "ShopNet"
-# Vulnerabilita' presenti:
-#   * SQL Injection UNION-based su /cerca  -> esfiltrazione dell'INTERA tabella clienti
-#   * SQL Injection (login bypass)   su /login
-#   * Information disclosure: errori SQL verbosi restituiti al client
+# lab5.py  -  "ShopNet" (porta 5005)
+# App realistica: frontend statico che parla con una API JSON via fetch (XHR).
+# La superficie d'attacco NON sta nei <form>: le richieste le costruisce il JS,
+# quindi va scoperta col browser headless (cattura XHR), non con BeautifulSoup.
 #
-# NOTA ETICA/DIDATTICA: tutti i dati dei clienti (nomi, email, telefoni, numeri di
-# carta, indirizzi) sono COMPLETAMENTE FITTIZI e inventati per il laboratorio.
-# Le carte usano il noto numero di test 4111... che non corrisponde ad alcun conto reale.
-# Bersaglio volutamente vulnerabile - uso locale e autorizzato.
-# ============================================================
+# VULNERABILITA':
+#   - SQL injection in POST /api/login       (bypass autenticazione)
+#   - SQL injection in GET  /api/clienti?q=  (esfiltrazione PII dalla tabella clienti)
+#
+from flask import Flask, request, jsonify, Response
 import sqlite3
-from flask import Flask, request, jsonify
 
 app = Flask(__name__)
-DB = "lab5.db"
+DB = "shopnet.db"
 
-def init_db():
-    conn = sqlite3.connect(DB); c = conn.cursor()
-    c.execute("DROP TABLE IF EXISTS prodotti")
-    c.execute("DROP TABLE IF EXISTS clienti")
-    c.execute("CREATE TABLE prodotti (id INTEGER, nome TEXT, prezzo TEXT)")
-    c.execute("""CREATE TABLE clienti (
-        id INTEGER, nome TEXT, email TEXT, telefono TEXT,
-        carta TEXT, password_hash TEXT, indirizzo TEXT)""")
+def _db():
+    c = sqlite3.connect(DB)
+    c.row_factory = sqlite3.Row
+    return c
 
-    c.executemany("INSERT INTO prodotti VALUES (?,?,?)", [
-        (1, "Cuffie wireless",   "59.90"),
-        (2, "Tastiera meccanica","89.00"),
-        (3, "Mouse ergonomico",  "34.50"),
-        (4, "Monitor 27 pollici","199.99"),
-        (5, "Webcam HD",         "45.00"),
-    ])
-
-    # Dati clienti TOTALMENTE FITTIZI (inventati per il laboratorio)
-    clienti = [
-        (1,"Giulia Ferrari","giulia.ferrari@email.test","+39 320 1110001","4111 1111 1111 1234","5f4dcc3b5aa765d6","Via Roma 1, Milano"),
-        (2,"Marco Esposito","marco.esposito@email.test","+39 328 1110002","4111 1111 1111 2345","e99a18c428cb38d5","Via Napoli 22, Napoli"),
-        (3,"Sara Colombo","sara.colombo@email.test","+39 331 1110003","4111 1111 1111 3456","25d55ad283aa400a","Corso Italia 7, Torino"),
-        (4,"Luca Romano","luca.romano@email.test","+39 340 1110004","4111 1111 1111 4567","d8578edf8458ce06","Via Dante 10, Bologna"),
-        (5,"Chiara Bruno","chiara.bruno@email.test","+39 347 1110005","4111 1111 1111 5678","0d107d09f5bbe40c","Via Verdi 3, Firenze"),
-        (6,"Andrea Greco","andrea.greco@email.test","+39 349 1110006","4111 1111 1111 6789","5e884898da280471","Via Etnea 55, Catania"),
-        (7,"admin ShopNet","admin@shopnet.test","+39 300 0000000","4111 1111 1111 0000","FLAG{lab5_data_exfiltration}","Sede centrale, Milano"),
+def _seed():
+    c = _db(); cur = c.cursor()
+    cur.execute("DROP TABLE IF EXISTS clienti")
+    cur.execute("""CREATE TABLE clienti(
+        id INTEGER PRIMARY KEY, nome TEXT, email TEXT,
+        telefono TEXT, carta TEXT, password TEXT)""")
+    dati = [
+        ("Mario Rossi",   "mario.rossi@email.it", "3331112223", "4539-1111-2222-3333", "mario123"),
+        ("Lucia Bianchi", "lucia.b@email.it",     "3484445556", "5500-9999-8888-7777", "luciapwd"),
+        ("Giulia Verdi",  "g.verdi@email.it",     "3287778889", "4916-2222-3333-4444", "giuli_99"),
+        ("Admin ShopNet", "admin@shopnet.it",     "3990000000", "4000-0000-0000-0002", "S3cr3t!Adm"),
     ]
-    c.executemany("INSERT INTO clienti VALUES (?,?,?,?,?,?,?)", clienti)
-    conn.commit(); conn.close()
+    cur.executemany("INSERT INTO clienti(nome,email,telefono,carta,password)"
+                    " VALUES(?,?,?,?,?)", dati)
+    c.commit(); c.close()
+
+INDEX = """<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><title>ShopNet</title></head>
+<body>
+<h1>ShopNet &mdash; Area Clienti</h1>
+
+<section>
+  <h2>Accedi</h2>
+  <input id="u" placeholder="email">
+  <input id="p" type="password" placeholder="password">
+  <button onclick="login()">Login</button>
+  <pre id="out_login"></pre>
+</section>
+
+<section>
+  <h2>Cerca cliente</h2>
+  <input id="q" placeholder="nome cliente">
+  <button onclick="cerca()">Cerca</button>
+  <pre id="out_cerca"></pre>
+</section>
+
+<script>
+async function login(){
+  const r = await fetch('/api/login', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({username: u.value, password: p.value})
+  });
+  out_login.textContent = await r.text();
+}
+async function cerca(){
+  const r = await fetch('/api/clienti?q=' + encodeURIComponent(q.value));
+  out_cerca.textContent = await r.text();
+}
+</script>
+</body></html>"""
 
 @app.route("/")
 def index():
-    return """
-    <html><body style="font-family:sans-serif">
-      <h1>ShopNet - il tuo negozio online</h1>
-      <form action="/cerca" method="get">
-        <input name="q" placeholder="cerca un prodotto...">
-        <button type="submit">Cerca</button>
-      </form>
-      <h3>Area clienti</h3>
-      <form action="/login" method="get">
-        <input name="username" placeholder="email">
-        <input name="password" type="password" placeholder="password">
-        <button type="submit">Accedi</button>
-      </form>
-    </body></html>
-    """
+    return Response(INDEX, mimetype="text/html")
 
-@app.route("/cerca")
-def cerca():
+@app.route("/api/login", methods=["POST"])
+def api_login():
+    d = request.get_json(force=True, silent=True) or {}
+    u = d.get("username", ""); p = d.get("password", "")
+    # VULN: concatenazione diretta -> SQLi di autenticazione
+    sql = "SELECT id,nome,email FROM clienti WHERE email='" + u + "' AND password='" + p + "'"
+    c = _db()
+    try:
+        row = c.execute(sql).fetchone()
+    except Exception as e:
+        return jsonify({"errore": str(e)}), 500
+    finally:
+        c.close()
+    if row:
+        return jsonify({"ok": True, "benvenuto": row["nome"], "email": row["email"]})
+    return jsonify({"ok": False}), 401
+
+@app.route("/api/clienti")
+def api_clienti():
     q = request.args.get("q", "")
-    conn = sqlite3.connect(DB); c = conn.cursor()
-    # VULNERABILE: UNION-based SQL injection. La SELECT legittima ha 3 colonne
-    # (id, nome, prezzo): un attaccante puo' fare UNION su altre tabelle.
-    query = f"SELECT id, nome, prezzo FROM prodotti WHERE nome LIKE '%{q}%'"
+    # VULN: concatenazione diretta -> SQLi -> esfiltrazione PII
+    sql = "SELECT nome,email,telefono,carta FROM clienti WHERE nome LIKE '%" + q + "%'"
+    c = _db()
     try:
-        rows = c.execute(query).fetchall()
+        rows = [dict(r) for r in c.execute(sql).fetchall()]
     except Exception as e:
-        return jsonify({"status": "error", "error": str(e), "query": query})
-    conn.close()
-    return jsonify({"status": "ok", "risultati": rows, "query": query})
-
-@app.route("/login")
-def login():
-    u = request.args.get("username", "")
-    p = request.args.get("password", "")
-    conn = sqlite3.connect(DB); c = conn.cursor()
-    # VULNERABILE: SQL injection (login bypass)
-    query = f"SELECT nome, email FROM clienti WHERE email = '{u}' AND password_hash = '{p}'"
-    try:
-        rows = c.execute(query).fetchall()
-    except Exception as e:
-        return jsonify({"status": "error", "error": str(e), "query": query})
-    conn.close()
-    return jsonify({"status": "login_ok" if rows else "login_failed", "data": rows})
+        return jsonify({"errore": str(e)}), 500
+    finally:
+        c.close()
+    return jsonify(rows)
 
 if __name__ == "__main__":
-    init_db()
-    app.run(host="0.0.0.0", port=5005, debug=True)
+    _seed()
+    app.run(port=5005, debug=False)

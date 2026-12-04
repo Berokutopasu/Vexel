@@ -1,5 +1,5 @@
 import ast, json, re
-from backend.agents import scanning_agent, reasoning_agent, exploit_agent, verifier_agent
+from backend.agents import scanning_agent, reasoning_agent, exploit_agent, verifier_agent, assessor_agent
 from backend import sandbox
 from concurrent.futures import ThreadPoolExecutor
 
@@ -34,17 +34,36 @@ def _con_attiva(v, idx):
                 vulnerabilita=ip.get("vulnerabilita", ""),
                 motivazione=ip.get("motivazione", ""))
 
-def analizza(target):
-    superficie = scanning_agent.run(target)
+def valuta_lezione(target, lezione):
+    # Fase 2 del flusso WebGoat: ri-scansione mirata alla lezione scelta e stima
+    # della risolvibilita' (Alta/Media/Bassa) di ciascun esercizio.
+    superficie = scanning_agent.run(target, lezione)
+    esercizi = [s for s in superficie.get("attack_surface", []) if s.get("params")]
+    val = assessor_agent.valuta(esercizi) if esercizi else {"esercizi": []}
+    return {"lezione": lezione, "esercizi": val.get("esercizi", [])}
+
+def analizza(target, lezione=None, endpoints=None):
+    superficie = scanning_agent.run(target, lezione)
     print("\n=== SCANNING ===\n" + json.dumps(superficie, ensure_ascii=False, indent=2))
 
-    piano = reasoning_agent.run(superficie)
+    # il cookie di sessione (se il target e' autenticato) viaggia a parte:
+    # non va nel prompt del reasoning, solo nell'exploit.
+    cookie = (superficie.get("session") or {}).get("cookie", "")
+
+    surf = superficie.get("attack_surface", [])
+    if endpoints:   # l'utente ha scelto uno/piu' esercizi specifici
+        surf = [s for s in surf if s.get("endpoint") in endpoints]
+    piano = reasoning_agent.run({"attack_surface": surf})
     print("\n=== REASONING (vettori) ===\n" + json.dumps(piano, ensure_ascii=False, indent=2))
 
     vettori = [_normalizza(v) for v in piano.get("vettori", [])]
+    for v in vettori:
+        v["cookie"] = cookie   # viaggia col vettore: sopravvive al giro col frontend (retry)
+
     # genera il codice della PRIMA ipotesi di ogni vettore IN PARALLELO
     with ThreadPoolExecutor(max_workers=min(4, len(vettori) or 1)) as ex:
-        codici = list(ex.map(lambda v: exploit_agent.genera(target, _piano(v, 0)), vettori))
+        codici = list(ex.map(
+            lambda v: exploit_agent.genera(target, _piano(v, 0), cookie=cookie), vettori))
 
     attacchi = []
     for i, (v, codice) in enumerate(zip(vettori, codici), 1):
@@ -59,7 +78,7 @@ def esegui_selezionati(codici):
     risultati = []
     for i, codice in enumerate(codici, 1):
         r = _esegui_uno(codice)
-        print(f"\n=== ESECUZIONE {i}/{len(codici)} -> {'OK' if r['ok'] else 'FAIL'} ===\n{r['output']}\nVERDETTO: {r['motivo']}")
+        print(f"\n=== ESECUZIONE {i}/{len(codici)} -> {r['stato'].upper()} ===\n{r['output']}\nVERDETTO: {r['motivo']}")
         risultati.append(r)
     return {"risultati": risultati}
 
@@ -92,8 +111,10 @@ def _esegui_uno(codice):
     output = sandbox.esegui(codice)
     try:
         v = verifier_agent.verifica(_tronca_per_verifier(output))  # il verifier riceve la versione cappata
-        ok = bool(v.get("successo"))
-        return {"ok": ok, "stato": "breccia" if ok else "nessuna", "output": output,
+        esito = v.get("esito") or ("breccia" if v.get("successo") else "nessuna")
+        if esito not in ("breccia", "potenziale", "nessuna"):
+            esito = "nessuna"
+        return {"ok": esito == "breccia", "stato": esito, "output": output,
                 "motivo": v.get("motivo", ""), "dati": v.get("dati", "")}
     except Exception as e:
         return {"ok": False, "stato": "errore", "output": output,
@@ -101,7 +122,8 @@ def _esegui_uno(codice):
 
 def _tenta(target, vett, idx, feedback):
     piano = _piano(vett, idx)
-    codice = exploit_agent.genera(target, piano, feedback=feedback)
+    cookie = vett.get("cookie", "")
+    codice = exploit_agent.genera(target, piano, feedback=feedback, cookie=cookie)
     r = _esegui_uno(codice)
     r["codice"] = codice
     r["vettore"] = _con_attiva(vett, idx)

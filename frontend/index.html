@@ -4,8 +4,25 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Vexel</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=11">
-  <link rel="stylesheet" href="/static/style.css?v=11">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=15">
+  <link rel="stylesheet" href="/static/style.css?v=15">
+  <style>
+    /* Picker lezioni + esercizi (stile locale, theme-agnostico) */
+    #listaLezioni .lezsearch{
+      width:100%; box-sizing:border-box; margin:.3rem 0 1rem; padding:.6rem .8rem;
+      border-radius:8px; border:1px solid rgba(128,128,128,.35);
+      background:rgba(128,128,128,.08); color:inherit; font-size:1rem;
+    }
+    #listaLezioni .lezgrid{
+      display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:.5rem;
+    }
+    #listaLezioni .lezbtn{ width:100%; text-align:left; }
+    #listaEsercizi .eserc{ display:block; margin-bottom:.6rem; }
+    #listaEsercizi .eserc .badge{ margin-right:.4rem; }
+    /* quarto stato: POTENZIALE (blu) */
+    .badge.info{ background:#3b82f6; color:#fff; }
+    .res.info{ border-left:4px solid #3b82f6; }
+  </style>
 </head>
 <body>
 <header>
@@ -16,12 +33,12 @@
   <!-- LANDING -->
   <section id="landing" class="card hero">
     <div class="brand">
-      <img src="/static/favicon.svg?v=11" class="brand-icon" alt="">
+      <img src="/static/favicon.svg?v=15" class="brand-icon" alt="">
       <span class="brand-name">Vexel</span>
     </div>
     <p class="hero-sub">Penetration testing autonomo con agenti AI, su bersagli autorizzati.</p>
     <div class="row hero-input">
-      <input id="target" value="http://127.0.0.1:5000/">
+      <input id="target" placeholder="Inserisci un indirizzo valido" autocomplete="off">
       <button id="btnAnalizza" class="primary" onclick="analizza()">Analizza</button>
     </div>
     <div class="workflow">
@@ -32,6 +49,18 @@
       <div class="wf-card"><span class="wf-num">3</span><h4>Exploit</h4>
         <p>Genera il codice, lo esegue in sandbox isolata e un verifier indipendente giudica l'esito.</p></div>
     </div>
+  </section>
+
+  <!-- PICKER LEZIONI (solo target multi-lezione, es. WebGoat) -->
+  <section id="lezioni" class="card hidden">
+    <h3>Scegli la lezione</h3>
+    <div id="listaLezioni"></div>
+  </section>
+
+  <!-- ESERCIZI DELLA LEZIONE, con stima di risolvibilita' -->
+  <section id="esercizi" class="card hidden">
+    <h3>Esercizi &middot; <span id="lezScelta"></span></h3>
+    <div id="listaEsercizi"></div>
   </section>
 
   <!-- FLOW -->
@@ -74,6 +103,6 @@
   <div id="resetbar" class="hidden"><button class="ghost" onclick="reset()">&#8634; Ricomincia</button></div>
 </main>
 
-<script src="/static/app.js?v=11"></script>
+<script src="/static/app.js?v=15"></script>
 </body>
 </html>
