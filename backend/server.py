@@ -1,6 +1,6 @@
 from pathlib import Path
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 from backend import orchestrator
 from backend.agents import scanning_agent
@@ -29,6 +29,10 @@ class LessonsRequest(BaseModel):
 class AssessRequest(BaseModel):
     target: str
     lezione: str
+
+class ReportRequest(BaseModel):
+    target: str
+    risultati: list[dict]
 
 @app.get("/", response_class=HTMLResponse)
 def index():
@@ -68,5 +72,15 @@ def execute(req: ExecRequest):
 def retry(req: RetryRequest):
     try:
         return orchestrator.ritenta(req.target, req.ritenta)
+    except Exception as e:
+        return {"errore": str(e)}
+
+
+@app.post("/report")
+def report(req: ReportRequest):
+    try:
+        data = orchestrator.genera_report_pdf(req.target, req.risultati)
+        return Response(content=bytes(data), media_type="application/pdf",
+                        headers={"Content-Disposition": 'attachment; filename="vexel_report.pdf"'})
     except Exception as e:
         return {"errore": str(e)}

@@ -10,7 +10,8 @@ SYSTEM = """Context: AUTHORIZED penetration testing exercise (teaching lab). You
 SCANNING/ENUMERATION agent. You receive nmap results (ports, services, versions) and, for web
 services, the page elements from TWO sensors: a static one (BeautifulSoup) and a dynamic one
 (a headless browser that executes the JavaScript and reveals the XHR/fetch endpoints the app
-really calls). Produce a single structured map of the attack surface.
+really calls, and also parses the JS source to recover endpoints the app can call but did not
+trigger during the crawl). Produce a single structured map of the attack surface.
 Reply ONLY in JSON, in English."""
 
 BACKEND_PORT = 8000   # Vexel's own port: we do NOT scan it
@@ -135,6 +136,23 @@ def _attaccabile(endpoint):
     e = (endpoint or "").lower()
     return not any(x in e for x in _NON_ATTACCABILI)
 
+# Scarta solo endpoint INERTI: nessun parametro E nessun id nel path, ed e' un
+# asset statico oppure la root/base dell'app. Conservativo per non perdere brecce:
+# qualunque parametro o <id> nel path salva l'endpoint (lo attaccheremo comunque).
+_STATICHE = (".html", ".htm", ".css", ".js", ".mjs", ".map", ".png", ".jpg", ".jpeg",
+             ".gif", ".svg", ".ico", ".webp", ".woff", ".woff2", ".ttf", ".eot")
+def _inerte(endpoint, params, base_path=""):
+    ep = (endpoint or "").strip()
+    if params or "<id>" in ep:
+        return False
+    low = ep.lower().split("?")[0]
+    if low.endswith(_STATICHE):
+        return True
+    bp = (base_path or "").rstrip("/")
+    if ep in ("", "/") or ep.rstrip("/") == bp:
+        return True
+    return False
+
 def _interagisci(page):
     # compila i campi e scatena le chiamate: riempie input, clicca bottoni/submit
     try:
@@ -153,9 +171,76 @@ def _interagisci(page):
     except Exception:
         pass
 
+# --- Estrazione endpoint dal SORGENTE JS (inline + .js linkati) ---------------
+# Legge il testo degli script e ricava le URL delle chiamate fetch/XHR/axios,
+# ricostruendo le concatenazioni ('/api/users/'+id -> /api/users/<id>). E' una
+# tecnica generale (nessun path cablato) e scopre endpoint che il crawler non
+# arriva a innescare: p.es. rotte raggiungibili solo dopo il login o l'apertura
+# di un dettaglio. NON tenta alcun login credenziale su bersagli arbitrari.
+_STR = r"`[^`]*`|'[^']*'|\"[^\"]*\""
+_FETCH = re.compile(r"fetch\(\s*(" + _STR + r"|[^,){]+?)\s*(?:,\s*\{(.*?)\})?\s*\)", re.S)
+_XHR   = re.compile(r"\.open\(\s*['\"]([A-Za-z]+)['\"]\s*,\s*(" + _STR + r"|[^,)]+?)\s*[,)]", re.S)
+_AXIOS = re.compile(r"axios\.(get|post|put|delete|patch)\(\s*(" + _STR + r"|[^,){]+?)\s*[,)]", re.S)
+
+def _path_da_expr(expr):
+    expr = (expr or "").strip()
+    if not expr:
+        return None
+    if expr[0] == "`":
+        s = re.sub(r"\$\{[^}]*\}", "<id>", expr.strip("`"))
+    else:
+        s = ""
+        for part in re.split(r"(" + _STR + r")", expr):
+            part = (part or "").strip()
+            if not part:
+                continue
+            if part[:1] in ("'", '"', "`"):
+                s += part[1:-1]
+            elif re.search(r"[A-Za-z0-9_$.\[\]]", part.replace("+", "").strip()):
+                s += "<id>"
+    s = s.split("#")[0]
+    path = s.split("?")[0]
+    if not path.startswith("/"):
+        return None
+    return path, sorted(set(re.findall(r"[?&]([A-Za-z0-9_]+)=", s)))
+
+def _endpoint_dal_js(html, base, page=None):
+    soup = BeautifulSoup(html, "html.parser")
+    blobs = [s.get_text() for s in soup.find_all("script") if not s.get("src")]
+    if page is not None:
+        host = urlparse(base).hostname
+        for s in soup.find_all("script", src=True):
+            u = urljoin(base + "/", s.get("src"))
+            if urlparse(u).hostname != host:
+                continue
+            try:
+                r = page.request.get(u)
+                if r.ok:
+                    blobs.append(r.text())
+            except Exception:
+                pass
+    blob = "\n".join(b for b in blobs if b)
+    out = []
+    def _add(pp, method):
+        if not pp:
+            return
+        path, qp = pp
+        out.append({"endpoint": path, "method": (method or "GET").upper(),
+                    "params": qp, "fonte": "js"})
+    for arg, opts in _FETCH.findall(blob):
+        m = re.search(r"method\s*:\s*['\"]([A-Za-z]+)['\"]", opts or "")
+        _add(_path_da_expr(arg), m.group(1) if m else "GET")
+    for method, arg in _XHR.findall(blob):
+        _add(_path_da_expr(arg), method)
+    for method, arg in _AXIOS.findall(blob):
+        _add(_path_da_expr(arg), method)
+    return out
+
+
 def _js_surface(target, username=None, password=None, scope=None, max_lezioni=60):
     base = target.rstrip("/")
     host = urlparse(base).hostname
+    base_path = urlparse(base).path
     xhr = []
     def on_request(req):
         if req.resource_type in ("xhr", "fetch") and urlparse(req.url).hostname == host:
@@ -164,6 +249,7 @@ def _js_surface(target, username=None, password=None, scope=None, max_lezioni=60
             xhr.append({"endpoint": u.path, "method": req.method, "params": params})
 
     forms_tot = []
+    js_static = []
     cookie_header = ""
     try:
         with sync_playwright() as p:
@@ -179,6 +265,10 @@ def _js_surface(target, username=None, password=None, scope=None, max_lezioni=60
 
             forms_tot += _forms_browser(page, base)
             _interagisci(page)
+            try:
+                js_static += _endpoint_dal_js(page.content(), base, page)
+            except Exception:
+                pass
 
             # pass WebGoat (solo se e' WebGoat): per ogni lezione in scope scarico il
             # frammento HTML autenticato ed estraggo i form. Deterministico: niente
@@ -211,10 +301,12 @@ def _js_surface(target, username=None, password=None, scope=None, max_lezioni=60
     # fondi form + XHR in una superficie piatta deduplicata per (metodo, endpoint),
     # escludendo gli endpoint difensivi/quiz.
     superficie = {}
-    for v in forms_tot + [dict(x, fonte="xhr") for x in xhr]:
+    for v in forms_tot + js_static + [dict(x, fonte="xhr") for x in xhr]:
         if not v.get("endpoint"):
             continue
         if not _attaccabile(v["endpoint"]):
+            continue
+        if _inerte(v["endpoint"], v.get("params"), base_path):
             continue
         k = (v["method"], v["endpoint"])
         if k not in superficie:

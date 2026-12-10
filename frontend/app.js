@@ -41,19 +41,14 @@ function reset(){
 
 /* ---- FASE 1: scoperta lezioni (solo target multi-lezione come WebGoat) ---- */
 async function analizza(){
-  const b=$('btnAnalizza'); b.disabled=true; navigabile=false;
-  const tgt=$('target').value;
+  const b=$('btnAnalizza'); const tgt=$('target').value;
+  if(!tgt){ alert('Inserisci un indirizzo valido.'); return; }
+  const lbl=b.textContent; b.disabled=true; b.textContent='Ricognizione...'; navigabile=false;
   $('targetShow').textContent=tgt;
-  $('landing').classList.add('hidden');
-  $('lezioni').classList.add('hidden');
-  $('esercizi').classList.add('hidden');
-  $('risultati').classList.add('hidden');
+  // durante la ricognizione resto sul landing: niente pipe, niente picker (non so ancora cos'e')
+  $('lezioni').classList.add('hidden'); $('esercizi').classList.add('hidden');
+  $('flow').classList.add('hidden'); $('risultati').classList.add('hidden');
   $('resetbar').classList.remove('hidden');
-  // durante la ricognizione mostro la pipeline con un messaggio, NON il picker
-  $('flow').classList.remove('hidden');
-  $('gate').classList.add('hidden'); $('targetbar').classList.add('hidden');
-  setStep('scan');
-  $('riepilogo').innerHTML='<p class="meta">Ricognizione iniziale del bersaglio...</p>';
 
   let d;
   try{
@@ -61,17 +56,17 @@ async function analizza(){
       body:JSON.stringify({target:tgt})});
     d=await r.json();
   }catch(e){ d={}; }
+  b.textContent=lbl; b.disabled=false;
 
+  $('landing').classList.add('hidden');
   if(d && d.errore){
-    $('riepilogo').innerHTML='<p class="meta">Errore: '+esc(d.errore)+'</p>'; b.disabled=false; return;
+    $('flow').classList.remove('hidden'); setStep('scan');
+    $('riepilogo').innerHTML='<p class="meta">Errore: '+esc(d.errore)+'</p>'; return;
   }
   if(d && Array.isArray(d.lezioni) && d.lezioni.length){
-    $('flow').classList.add('hidden');
-    mostraLezioni(d.lezioni); b.disabled=false; return;   // solo se ci sono lezioni -> picker
+    mostraLezioni(d.lezioni); return;            // WebGoat: picker -> (scelta) -> pipe
   }
-  // nessuna lezione (lab o target semplice): flusso diretto, picker mai mostrato
-  await avviaRun({target:tgt});
-  b.disabled=false;
+  await avviaRun({target:tgt});                  // non-WebGoat: SOLO pipe, picker mai mostrato
 }
 
 function mostraLezioni(lezioni){
@@ -250,16 +245,16 @@ function renderRisultati(){
     }
     if(stato==='breccia' && e.dati) h+=`<div class="dati"><span class="meta">Dati estratti:</span> <code>${esc(e.dati)}</code></div>`;
     h+=`<details><summary>Mostra prove (controllo vs attacco)</summary><pre>${esc(e.output)}</pre></details>`;
-    if(stato==='breccia'){
-      h+=`<div><button class="defend" onclick="ripara(${i})">&#128737; Ripara la vulnerabilita'</button></div>`
-        +`<div class="fixbox hidden" id="fix-${i}"></div>`;
-    } else {
+    if(e.retry_scartato) h+=`<p class="meta">Ipotesi alternative provate: nessun esito migliore, risultato precedente mantenuto.</p>`;
+    if(stato!=='breccia'){
       const testo = stato==='errore' ? 'Riprova (errore dello strumento)' : 'Riprova con le altre ipotesi';
       h+=`<label class="retry"><input type="checkbox" onchange="eseguiti[${i}].retry=this.checked;aggiornaBtn()"> ${testo}</label>`;
     }
     div.innerHTML=h; lista.appendChild(div);
   });
   aggiornaBtn();
+  if(eseguiti.length) $('btnReport').classList.remove('hidden');
+  $('risultati').scrollIntoView({behavior:'smooth', block:'start'});
 }
 function aggiornaBtn(){
   const n=eseguiti.filter(e=>!e.ok && e.retry).length;
@@ -270,7 +265,8 @@ async function esegui(){ salvaCorrente();
   const scelti=attacchi.filter(a=>a.checked);
   if(!scelti.length){alert('Seleziona almeno un attacco.');return;}
   $('risultati').classList.remove('hidden'); $('lista').textContent='Esecuzione nella sandbox...';
-  $('btnRetry').classList.add('hidden');
+  $('btnRetry').classList.add('hidden'); $('btnReport').classList.add('hidden');
+  $('risultati').scrollIntoView({behavior:'smooth'});
   try{
     const r=await fetch('/execute',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({codici:scelti.map(a=>a.codice)})});
@@ -283,47 +279,39 @@ async function riprova(){
   const da=eseguiti.map((e,i)=>({e,i})).filter(o=>!o.e.ok && o.e.retry);
   if(!da.length) return;
   const btn=$('btnRetry'); btn.disabled=true; btn.textContent='Ritentativo in corso...';
+  $('btnReport').classList.add('hidden');
   const payload={ target:$('target').value, ritenta: da.map(o=>({vettore:o.e.vettore, feedback:o.e.output})) };
   try{
     const r=await fetch('/retry',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify(payload)});
     const d=await r.json(); if(d.errore){alert('Errore: '+d.errore);return;}
-    d.risultati.forEach((nuovo,k)=>{ const i=da[k].i; eseguiti[i]={...eseguiti[i], ...nuovo, retry:false}; });
+    const RANK={breccia:3, potenziale:2, nessuna:1, errore:0};
+    d.risultati.forEach((nuovo,k)=>{
+      const i=da[k].i, vecchio=eseguiti[i];
+      // retry NON distruttivo: tieni il risultato migliore, non perdere breccia/potenziale
+      if((RANK[nuovo.stato]??-1) >= (RANK[vecchio.stato]??-1)) eseguiti[i]={...vecchio, ...nuovo, retry:false};
+      else { eseguiti[i]={...vecchio, retry:false, retry_scartato:true}; }
+    });
     renderRisultati();
   }catch(e){alert('Errore: '+e);}
   finally{ btn.disabled=false; }
 }
 
-/* ---- SELF-DEFENSE ---- */
-async function ripara(i){
-  const e=eseguiti[i], box=$('fix-'+i);
-  box.classList.remove('hidden');
-  box.innerHTML='<p class="meta">Genero la correzione del codice del bersaglio...</p>';
+async function scaricaReport(){
+  if(!eseguiti.length){ alert('Esegui prima almeno un attacco.'); return; }
+  const payload={ target:$('target').value,
+    risultati: eseguiti.map(e=>({stato:e.stato, motivo:e.motivo, dati:e.dati,
+                                 output:e.output, vettore:e.vettore})) };
   try{
-    const r=await fetch('/defend/propose',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({vulnerabilita:e.vettore.vulnerabilita})});
-    const d=await r.json();
-    if(d.errore||!d.fix){ box.innerHTML='<p class="meta">Impossibile proporre una correzione'
-      +(d.errore?': '+esc(d.errore):'')+'.</p>'; return; }
-    box.innerHTML=`<h4>Correzione proposta per target_app.py</h4>`
-      +`<p class="meta">Rivedi (e modifica) il codice, poi applicalo. L'originale viene salvato in backup (.bak).</p>`
-      +`<textarea id="fixcode-${i}" spellcheck="false">${esc(d.fix)}</textarea>`
-      +`<div><button class="primary" onclick="applicaFix(${i})">Applica e verifica</button></div>`
-      +`<div id="fixstat-${i}"></div>`;
-  }catch(err){ box.innerHTML='<p class="meta">Errore: '+esc(''+err)+'</p>'; }
-}
-async function applicaFix(i){
-  const e=eseguiti[i], nuovo=$('fixcode-'+i).value, stat=$('fixstat-'+i);
-  stat.innerHTML='<p class="meta">Applico la correzione e ri-verifico lo stesso attacco...</p>';
-  try{
-    const r=await fetch('/defend/apply',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({nuovo_codice:nuovo, codice_attacco:e.codice})});
-    const d=await r.json();
-    if(d.errore){ stat.innerHTML='<p class="meta">'+esc(d.errore)+'</p>'; return; }
-    stat.innerHTML = d.chiuso
-      ? `<p><span class="badge ok">RIPARATO</span> La vulnerabilita' e' chiusa: lo stesso attacco ora fallisce.</p>`
-        +`<details><summary>Mostra ri-verifica</summary><pre>${esc(d.output)}</pre></details>`
-      : `<p><span class="badge fail">ANCORA VULNERABILE</span> ${esc(d.verdetto||'')}</p>`
-        +`<details><summary>Mostra ri-verifica</summary><pre>${esc(d.output)}</pre></details>`;
-  }catch(err){ stat.innerHTML='<p class="meta">Errore: '+esc(''+err)+'</p>'; }
+    const r=await fetch('/report',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(payload)});
+    const ct=r.headers.get('content-type')||'';
+    if(ct.includes('application/pdf')){
+      const blob=await r.blob(); const url=URL.createObjectURL(blob);
+      const a=document.createElement('a'); a.href=url; a.download='vexel_report.pdf'; a.click();
+      URL.revokeObjectURL(url);
+    } else {
+      const d=await r.json().catch(()=>({})); alert('Errore: '+(d.errore||'report non generato'));
+    }
+  }catch(e){ alert('Errore: '+e); }
 }

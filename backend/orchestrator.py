@@ -2,6 +2,8 @@ import ast, json, re
 from backend.agents import scanning_agent, reasoning_agent, exploit_agent, verifier_agent, assessor_agent
 from backend import sandbox
 from concurrent.futures import ThreadPoolExecutor
+import html as _html, datetime
+from backend.agents import report_agent
 
 def _codice_valido(codice):
     try:
@@ -155,3 +157,69 @@ def ritenta(target, elementi):
                   f"\n{r['output']}\nVERDICT: {r['motivo']}")
         risultati.append(r)
     return {"risultati": risultati}
+
+#generazione del report di remediation
+def _badge(stato):
+    col = {"breccia":"#1a7f37","potenziale":"#3b82f6","errore":"#b42318"}.get(stato, "#9a6700")
+    lab = {"breccia":"BRECCIA","potenziale":"POTENZIALE","errore":"ERRORE"}.get(stato, "NESSUNA BRECCIA")
+    return f'<span style="background:{col};color:#fff;padding:2px 8px;border-radius:6px;font-size:12px">{lab}</span>'
+
+
+def _costruisci_html(target, risultati, remediation):
+    if not isinstance(remediation, list): remediation = []
+    e = _html.escape
+    oggi = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
+    conta = {}
+    for r in risultati:
+        conta[r.get("stato","")] = conta.get(r.get("stato",""), 0) + 1
+    riepilogo = " · ".join(f"{k}: {v}" for k, v in conta.items()) or "nessun esito"
+    righe = []
+    for i, r in enumerate(risultati):
+        v = r.get("vettore") or {}
+        rem = remediation[i] if (i < len(remediation) and isinstance(remediation[i], dict)) else {}
+        out = (r.get("output") or "")[:2500]
+        righe.append(f"""
+        <section class="finding">
+          <h3>{e(v.get('vulnerabilita','(vettore)'))} {_badge(r.get('stato',''))}</h3>
+          <p class="meta"><b>Endpoint:</b> {e(v.get('endpoint','') or '-')} &nbsp; <b>Metodo:</b> {e(v.get('method','') or '-')}</p>
+          <p><b>Verdetto:</b> {e(r.get('motivo',''))}</p>
+          {('<p><b>Dati estratti:</b> <code>'+e(r.get('dati',''))+'</code></p>') if r.get('dati') else ''}
+          <details open><summary>Evidenza (controllo vs attacco)</summary><pre>{e(out)}</pre></details>
+          <div class="rem"><h4>Remediation</h4>
+            <p>{e(rem.get('spiegazione',''))}</p>
+            <p><b>Raccomandazione:</b> {e(rem.get('rimedio',''))}</p>
+            {('<pre class="code">'+e(rem.get('esempio',''))+'</pre>') if rem.get('esempio') else ''}
+          </div>
+        </section>""")
+    return f"""<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Vexel — Report</title>
+<style>
+  body{{font-family:system-ui,Segoe UI,Roboto,sans-serif;color:#1a1a1a;max-width:860px;margin:30px auto;padding:0 20px;line-height:1.5}}
+  h1{{margin:0}} .sub{{color:#666;margin:4px 0 18px}}
+  .finding{{border:1px solid #e3e3e3;border-radius:10px;padding:16px 18px;margin:16px 0}}
+  .meta{{color:#555}}
+  pre{{background:#f6f6f6;border:1px solid #e3e3e3;border-radius:8px;padding:10px;overflow:auto;white-space:pre-wrap;font-size:12px}}
+  .rem{{background:#f0f7ff;border:1px solid #cfe3ff;border-radius:8px;padding:10px 14px;margin-top:10px}}
+  .code{{background:#0f1221;color:#e8ebf5}}
+</style></head><body>
+  <h1>Vexel — Report di Penetration Test</h1>
+  <p class="sub"><b>Target:</b> {e(target)} &nbsp;·&nbsp; <b>Data:</b> {oggi} &nbsp;·&nbsp; <b>Esiti:</b> {e(riepilogo)}</p>
+  <p class="sub">Test autorizzato su bersaglio di proprietà / laboratorio didattico.</p>
+  {''.join(righe)}
+  <p class="sub" style="margin-top:24px">Generato automaticamente da Vexel · Break · Verify · Advise</p>
+  <script>window.onload=function(){{setTimeout(function(){{window.print();}},400);}}</script>
+</body></html>"""
+
+def genera_report(target, risultati):
+    findings = [{"endpoint": (r.get("vettore") or {}).get("endpoint",""),
+                 "classe": (r.get("vettore") or {}).get("vulnerabilita",""),
+                 "stato": r.get("stato","")} for r in risultati]
+    rem = report_agent.genera_remediation(findings)
+    return {"html": _costruisci_html(target, risultati, rem)}
+
+def genera_report_pdf(target, risultati):
+    findings = [{"endpoint": (r.get("vettore") or {}).get("endpoint",""),
+                 "classe": (r.get("vettore") or {}).get("vulnerabilita",""),
+                 "stato": r.get("stato","")} for r in risultati if isinstance(r, dict)]
+    rem = report_agent.genera_remediation(findings)
+    from backend.report_pdf import generate_report_pdf
+    return generate_report_pdf(target, risultati, rem)

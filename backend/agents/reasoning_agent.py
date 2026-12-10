@@ -12,11 +12,17 @@ def run(superficie):
 List AT MOST the 4 most promising vectors. Ignore false positives (phantom services from the
 scanner's probes). The scanner's 'candidato_vuln' are only HINTS, not constraints.
 
-Only consider a vector that is a CONCRETE endpoint WITH at least one parameter to manipulate.
+Only consider a vector that is a CONCRETE endpoint with at least one input you can manipulate.
+An input can be a query or body PARAMETER, but ALSO a PATH PARAMETER: a path segment that is a
+resource identifier or placeholder (e.g. /users/<id>, /orders/42, /products/<id>/reviews) is
+itself manipulable, so such an endpoint IS attackable even when its 'params' list is empty.
 Do NOT propose RCE or CVE-based exploits inferred only from a server version banner (for example
-a generic RCE on '/'): without a parameterized endpoint there is nothing to attack.
+a generic RCE on '/'): without a concrete endpoint and a manipulable input there is nothing to attack.
+NEVER select the bare root or the application base path (e.g. '/', '/app/', '/WebGoat/') as a
+vector: it has no parameter and no path id, so there is nothing to manipulate -- skip it even if
+a generic class like CSRF seems to apply.
 
-For EACH parameter, reason in two steps:
+For EACH input (a query/body parameter OR a path id), reason in two steps:
 1) SINK: where does the value end up on the backend, i.e. what does the application do with
    it? Infer this from the endpoint and parameter names and from what the endpoint seems to
    DO. Examples of sinks: a database query, a filesystem path, a system command or process,
@@ -26,7 +32,10 @@ For EACH parameter, reason in two steps:
    that match the sink you inferred, WITHOUT privileging any one a priori: let the sink
    determine the vulnerability, not the other way around. For an endpoint that
    authenticates with credentials, when the inputs plausibly reach a database query, consider SQL
-   injection (authentication bypass) among the hypotheses, alongside credential-guessing/brute-force (let the sink decide the order).
+   injection (authentication bypass) among the hypotheses, alongside credential-guessing/brute-force (let the sink decide the order). When the manipulable
+input is an id in the PATH, consider broken object-level authorization (IDOR/BOLA) -- reading or
+acting on ANOTHER user's resource by changing the id -- and, if that value is stored and later
+rendered or concatenated into a query, the matching injection/XSS class.
 
 Note: when an endpoint is AMBIGUOUS (the same value could reach different sinks), list several
 hypotheses covering those interpretations, ordered by likelihood but also considering impact

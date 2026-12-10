@@ -7,4 +7,4 @@ uvicorn[standard]
 fastapi
 beautifulsoup4
 playwright
-chromium
+fpdf2

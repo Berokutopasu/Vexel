@@ -13,7 +13,7 @@ COME USARE QUESTO FILE
 
 
 NOME DEL PROGETTO: Vexel
-Sottotitolo: "Vexel - Break, Verify, Self-Heal"
+Sottotitolo: "Vexel - Break, Verify, Advise"
 (Agente AI per il penetration testing autonomo su bersagli autorizzati:
 scansione, exploit e auto-riparazione con human-in-the-loop.)
 Repository: GitHub privato, branch principale 'main'.
