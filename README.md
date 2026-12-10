@@ -292,6 +292,3 @@ L'esito di uno stesso vettore può variare tra esecuzioni, perché il codice d'a
 
 ---
 
-## Licenza / Disclaimer
-
-Progetto a scopo **didattico**. Usalo solo su sistemi di tua proprietà o esplicitamente autorizzati. L'autore non è responsabile di usi impropri.
