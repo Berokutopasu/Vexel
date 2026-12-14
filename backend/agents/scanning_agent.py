@@ -373,5 +373,16 @@ endpoints actually observed by the sensors. Flag outdated services/versions, sus
 resources, uploads and hidden fields.
 Reply with JSON: {{"attack_surface": [ ... ]}}"""
     surface = json.loads(ask(SYSTEM, user, json_mode=True))
+    if not isinstance(surface, dict):
+        surface = {"attack_surface": []}
+    # robustezza: a volte il modello restituisce le voci come stringhe anziche' oggetti
+    raw = surface.get("attack_surface", [])
+    norm = []
+    for e in (raw if isinstance(raw, list) else []):
+        if isinstance(e, dict):
+            norm.append(e)
+        elif isinstance(e, str):
+            norm.append({"endpoint": e})
+    surface["attack_surface"] = norm
     surface["session"] = {"cookie": js.get("cookie", "")}   # non passato al reasoning
     return surface

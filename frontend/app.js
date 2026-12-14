@@ -257,15 +257,28 @@ function renderRisultati(){
   $('risultati').scrollIntoView({behavior:'smooth', block:'start'});
 }
 function aggiornaBtn(){
-  const n=eseguiti.filter(e=>!e.ok && e.retry).length;
-  $('btnRetry').classList.toggle('hidden', n===0);
-  $('btnRetry').textContent=`Riprova attacchi selezionati (${n})`;
+  const nonBrecc=eseguiti.filter(e=>e.stato!=='breccia');
+  const haUntried=e=>(((e.vettore&&e.vettore.ipotesi&&e.vettore.ipotesi.length)||1)-1) > ((e.vettore&&e.vettore.ipotesi_idx)||0);
+  const restanoIpotesi=nonBrecc.some(haUntried);
+  const selDaRitentare=eseguiti.filter(e=>!e.ok && e.retry).length;
+
+  // 1) finche' restano ipotesi alternative: retry per-vettore (selezionato con le checkbox)
+  const showPerVett = selDaRitentare>0 && restanoIpotesi;
+  $('btnRetry').classList.toggle('hidden', !showPerVett);
+  $('btnRetry').textContent=`Riprova attacchi selezionati (${selDaRitentare})`;
+
+  // 2) ipotesi esaurite ma restano vettori non riusciti: il pulsante diventa RETRY TOTALE
+  const showTot = nonBrecc.length>0 && !restanoIpotesi;
+  $('btnRetryAll').classList.toggle('hidden', !showTot);
+  $('btnRetryAll').textContent=`\u{1F517} Riprova tutto con i dati raccolti (${nonBrecc.length})`;
+  const note=$('retryAllNote'); if(note) note.classList.toggle('hidden', !showTot);
 }
 async function esegui(){ salvaCorrente();
   const scelti=attacchi.filter(a=>a.checked);
   if(!scelti.length){alert('Seleziona almeno un attacco.');return;}
   $('risultati').classList.remove('hidden'); $('lista').textContent='Esecuzione nella sandbox...';
   $('btnRetry').classList.add('hidden'); $('btnReport').classList.add('hidden');
+  $('btnRetryAll').classList.add('hidden');
   $('risultati').scrollIntoView({behavior:'smooth'});
   try{
     const r=await fetch('/execute',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -288,7 +301,36 @@ async function riprova(){
     const RANK={breccia:3, potenziale:2, nessuna:1, errore:0};
     d.risultati.forEach((nuovo,k)=>{
       const i=da[k].i, vecchio=eseguiti[i];
+      const tot=(vecchio.vettore&&vecchio.vettore.ipotesi&&vecchio.vettore.ipotesi.length)||1;
       // retry NON distruttivo: tieni il risultato migliore, non perdere breccia/potenziale
+      if((RANK[nuovo.stato]??-1) >= (RANK[vecchio.stato]??-1)) eseguiti[i]={...vecchio, ...nuovo, retry:false};
+      else { eseguiti[i]={...vecchio, retry:false, retry_scartato:true}; }
+      // dopo un retry per-vettore TUTTE le ipotesi rimaste sono state provate dal backend:
+      // segna l'esaurimento anche se il nuovo esito e' stato scartato (altrimenti il retry
+      // totale non comparirebbe mai)
+      if(eseguiti[i].vettore) eseguiti[i].vettore={...eseguiti[i].vettore, ipotesi_idx: tot-1};
+    });
+    renderRisultati();
+  }catch(e){alert('Errore: '+e);}
+  finally{ btn.disabled=false; }
+}
+
+async function riprovaTutto(){
+  if(!eseguiti.length) return;
+  const nonBrecc=eseguiti.filter(e=>e.stato!=='breccia').length;
+  if(!nonBrecc) return;
+  const btn=$('btnRetryAll'); btn.disabled=true; btn.textContent='Retry totale in corso...';
+  $('btnReport').classList.add('hidden'); $('btnRetry').classList.add('hidden');
+  const payload={ target:$('target').value,
+    elementi: eseguiti.map(e=>({vettore:e.vettore, output:e.output, stato:e.stato,
+                                motivo:e.motivo, dati:e.dati, codice:e.codice})) };
+  try{
+    const r=await fetch('/retry_globale',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(payload)});
+    const d=await r.json(); if(d.errore){alert('Errore: '+d.errore);return;}
+    const RANK={breccia:3, potenziale:2, nessuna:1, errore:0};
+    d.risultati.forEach((nuovo,i)=>{
+      const vecchio=eseguiti[i]; if(!vecchio) return;
       if((RANK[nuovo.stato]??-1) >= (RANK[vecchio.stato]??-1)) eseguiti[i]={...vecchio, ...nuovo, retry:false};
       else { eseguiti[i]={...vecchio, retry:false, retry_scartato:true}; }
     });

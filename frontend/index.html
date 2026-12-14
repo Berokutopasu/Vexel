@@ -98,12 +98,14 @@
     <h3>Risultati</h3>
     <div id="lista"></div>
     <button id="btnRetry" class="warn hidden" onclick="riprova()">Riprova attacchi selezionati</button>
+  <button id="btnRetryAll" class="warn hidden" onclick="riprovaTutto()">🔗 Riprova tutto con i dati raccolti</button>
+  <p id="retryAllNote" class="meta hidden">Le ipotesi alternative sono esaurite. «Riprova tutto» fa un ultimo tentativo sui vettori non riusciti riutilizzando i dati raccolti da <b>tutti</b> gli altri vettori (per esempio un identificatore codificato comparso nella risposta di un altro endpoint).</p>
     <button id="btnReport" class="ghost hidden" onclick="scaricaReport()">📄 Scarica report (PDF)</button>
   </section>
 
   <div id="resetbar" class="hidden"><button class="ghost" onclick="reset()">&#8634; Ricomincia</button></div>
 </main>
 
-<script src="/static/app.js?v=19"></script>
+<script src="/static/app.js?v=24"></script>
 </body>
 </html>

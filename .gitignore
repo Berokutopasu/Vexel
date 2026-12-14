@@ -18,3 +18,4 @@ vexel.log*
 
 # cartella di scarti (non va in repo)
 inutili/
+*.bak*

@@ -23,6 +23,10 @@ class RetryRequest(BaseModel):
     target: str
     ritenta: list[dict]
 
+class RetryGlobaleRequest(BaseModel):
+    target: str
+    elementi: list[dict]
+
 class LessonsRequest(BaseModel):
     target: str
 
@@ -72,6 +76,13 @@ def execute(req: ExecRequest):
 def retry(req: RetryRequest):
     try:
         return orchestrator.ritenta(req.target, req.ritenta)
+    except Exception as e:
+        return {"errore": str(e)}
+
+@app.post("/retry_globale")
+def retry_globale(req: RetryGlobaleRequest):
+    try:
+        return orchestrator.ritenta_globale(req.target, req.elementi)
     except Exception as e:
         return {"errore": str(e)}
 

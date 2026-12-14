@@ -40,7 +40,7 @@ def valuta_lezione(target, lezione):
     # Fase 2 del flusso WebGoat: ri-scansione mirata alla lezione scelta e stima
     # della risolvibilita' (Alta/Media/Bassa) di ciascun esercizio.
     superficie = scanning_agent.run(target, lezione)
-    esercizi = [s for s in superficie.get("attack_surface", []) if s.get("params")]
+    esercizi = [s for s in superficie.get("attack_surface", []) if isinstance(s, dict) and s.get("params")]
     val = assessor_agent.valuta(esercizi) if esercizi else {"esercizi": []}
     return {"lezione": lezione, "esercizi": val.get("esercizi", [])}
 
@@ -54,7 +54,7 @@ def analizza(target, lezione=None, endpoints=None):
 
     surf = superficie.get("attack_surface", [])
     if endpoints:   # l'utente ha scelto uno/piu' esercizi specifici
-        surf = [s for s in surf if s.get("endpoint") in endpoints]
+        surf = [s for s in surf if isinstance(s, dict) and s.get("endpoint") in endpoints]
     piano = reasoning_agent.run({"attack_surface": surf})
     print("\n=== REASONING (vettori) ===\n" + json.dumps(piano, ensure_ascii=False, indent=2))
 
@@ -122,10 +122,10 @@ def _esegui_uno(codice):
         return {"ok": False, "stato": "errore", "output": output,
                 "motivo": f"verifier error: {e}", "dati": ""}
 
-def _tenta(target, vett, idx, feedback):
+def _tenta(target, vett, idx, feedback=None, contesto=None):
     piano = _piano(vett, idx)
     cookie = vett.get("cookie", "")
-    codice = exploit_agent.genera(target, piano, feedback=feedback, cookie=cookie)
+    codice = exploit_agent.genera(target, piano, feedback=feedback, cookie=cookie, contesto=contesto)
     r = _esegui_uno(codice)
     r["codice"] = codice
     r["vettore"] = _con_attiva(vett, idx)
@@ -139,22 +139,66 @@ def ritenta(target, elementi):
         tried = vett.get("ipotesi_idx", 0)
 
         if tried + 1 < len(ipotesi):
-            # prova TUTTE le ipotesi rimaste, fermandoti alla prima breccia
+            # Prova le ipotesi rimaste, fermandoti alla prima breccia. RETRY ADATTIVO: ogni
+            # tentativo riceve l'ESITO reale del precedente (le prove del fallimento), cosi'
+            # l'agente impara dall'errore -- backend/engine rivelato, formato rifiutato, numero
+            # di colonne sbagliato, risposta inattesa -- e adatta la tecnica sull'ipotesi nuova.
             r = None
+            prev_out = el.get("feedback") or ""              # output del tentativo gia' eseguito
+            prev_vuln = ipotesi[tried].get("vulnerabilita", "")
             for idx in range(tried + 1, len(ipotesi)):
-                fb = (f"The previous hypothesis ('{ipotesi[idx-1].get('vulnerabilita','')}') "
-                      f"was not confirmed. You are now attempting a DIFFERENT vulnerability: "
-                      f"{ipotesi[idx].get('vulnerabilita','')}.")
+                cur_vuln = ipotesi[idx].get("vulnerabilita", "")
+                fb = (f"The previous attempt (hypothesis '{prev_vuln}') was NOT confirmed.\n"
+                      f"Its CONTROL/ATTACK output was:\n{(prev_out or '(no output)')[:2000]}\n"
+                      f"Learn from WHY it failed -- an error revealing the backend/engine, a rejected "
+                      f"input format, a wrong number of columns, an unexpected response -- and ADAPT "
+                      f"your technique accordingly. You are now attempting a DIFFERENT vulnerability: "
+                      f"{cur_vuln}.")
                 r = _tenta(target, vett, idx, fb)
-                print(f"\n=== RETRY {i} · hypothesis {idx+1}/{len(ipotesi)} -> {r['stato'].upper()} ==="
+                print(f"\n=== RETRY {i} - hypothesis {idx+1}/{len(ipotesi)} -> {r['stato'].upper()} ==="
                       f"\n{r['output']}\nVERDICT: {r['motivo']}")
                 if r["stato"] == "breccia":
                     break
+                prev_out = r["output"]        # l'esito di questo tentativo guida il prossimo
+                prev_vuln = cur_vuln
         else:
-            # ipotesi esaurite: correzione di PAYLOAD sull'ultima provata
+            # Ipotesi esaurite: correzione di PAYLOAD sull'ultima provata, con le prove del fallimento.
             r = _tenta(target, vett, tried, el.get("feedback"))
-            print(f"\n=== RETRY {i} · payload fix on hypothesis {tried+1}/{len(ipotesi)} -> {r['stato'].upper()} ==="
+            print(f"\n=== RETRY {i} - payload fix on hypothesis {tried+1}/{len(ipotesi)} -> {r['stato'].upper()} ==="
                   f"\n{r['output']}\nVERDICT: {r['motivo']}")
+        risultati.append(r)
+    return {"risultati": risultati}
+
+# --- RETRY TOTALE (cross-vettore): usa TUTTI i dati raccolti per adattare i vettori non brecciati
+def _digest_globale(elementi, per_vettore=700, massimo=5000):
+    """Digest compatto delle prove di OGNI vettore (le brecce portano gli indizi utili:
+    id codificati, token, credenziali; i falliti portano i loro errori)."""
+    pezzi = []
+    for el in elementi:
+        v = el.get("vettore") or {}
+        out = (el.get("output") or "")[:per_vettore]
+        pezzi.append(f"[endpoint {v.get('endpoint','?')} | vuln {v.get('vulnerabilita','?')} | "
+                     f"esito {el.get('stato','?')}]\n{out}")
+    return "\n\n".join(pezzi)[:massimo]
+
+def ritenta_globale(target, elementi):
+    """Passata finale, decisa dall'utente: per ogni vettore NON brecciato ritenta UNA volta,
+    fornendo all'agente il contesto globale (i findings di tutti gli altri vettori)."""
+    contesto = _digest_globale(elementi)
+    risultati = []
+    for i, el in enumerate(elementi, 1):
+        if el.get("stato") == "breccia":
+            # gia' brecciato: lascialo invariato (normalizzato per il frontend)
+            risultati.append({"ok": True, "stato": "breccia",
+                              "output": el.get("output", ""), "motivo": el.get("motivo", ""),
+                              "dati": el.get("dati", ""), "codice": el.get("codice", ""),
+                              "vettore": el.get("vettore", {})})
+            continue
+        vett = _normalizza(dict(el.get("vettore", {})))
+        idx = vett.get("ipotesi_idx", 0)
+        r = _tenta(target, vett, idx, feedback=el.get("output"), contesto=contesto)
+        print(f"\n=== RETRY GLOBALE {i}/{len(elementi)} -> {r['stato'].upper()} ==="
+              f"\n{r['output']}\nVERDICT: {r['motivo']}")
         risultati.append(r)
     return {"risultati": risultati}
 

@@ -135,7 +135,8 @@ Vexel elabora ogni bersaglio lungo una pipeline lineare in cui ciascun agente ar
 | `/assess` | POST | Scansione mirata di una lezione + stima di risolvibilità per esercizio |
 | `/run` | POST | Avvia l'analisi: scanning → reasoning → generazione degli exploit |
 | `/execute` | POST | Esegue in sandbox i codici selezionati e li fa verificare |
-| `/retry` | POST | Ritenta i vettori non riusciti (ipotesi successiva / correzione del payload) |
+| `/retry` | POST | Ritenta i vettori non riusciti (ipotesi successiva **adattiva**, con le prove del fallimento / correzione del payload) |
+| `/retry_globale` | POST | Ritentativo totale **cross-vettore**: riusa i dati raccolti da tutti i vettori per adattare quelli non riusciti |
 | `/report` | POST | Genera il report PDF scaricabile |
 
 ### Scanning — ricognizione a tre sensori
